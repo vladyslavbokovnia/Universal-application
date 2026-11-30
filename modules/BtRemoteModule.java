@@ -1282,6 +1282,7 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
     }
 
     private void loadBindings() {
+        loadFolders();
         Map<String, String> m = new HashMap<String, String>();
         for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
             String k = e.getKey();
@@ -1332,6 +1333,7 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
         if (c == null || fn == null) return;
         if (fn.startsWith("ap:")) { runPlayer(fn.substring(3)); return; }
         if ("dial".equals(fn)) { toggleDial(); return; }
+        if (fn.startsWith("bmf:")) { runFolder(fn.substring(4)); return; }
         if (fn.startsWith("alarm_")) { runAlarm(fn.substring(6)); return; }
         AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
         if (am == null) return;
@@ -1362,6 +1364,22 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
         } catch (Throwable t) { t.printStackTrace(); toast("Не удалось передать команду будильнику"); }
     }
 
+    /**
+     * Папка закладок браузера: открывает следующую закладку папки по кругу, в её профиле и группе.
+     * Тот же запуск, что у ярлыка папки: окно браузера с extra bmcycle (id папки).
+     */
+    private void runFolder(String id) {
+        Context c = ctx;
+        if (c == null) return;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setClassName(c.getPackageName(), "im.manus.universalhost.BrowserApp")
+                    .putExtra("bmcycle", Long.parseLong(id))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            c.startActivity(i);
+        } catch (Throwable t) { t.printStackTrace(); toast("Не удалось открыть папку закладок"); }
+    }
+
     private static void media(AudioManager am, int code) {
         long t = SystemClock.uptimeMillis();
         am.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0));
@@ -1381,10 +1399,44 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
 
     // ------------------------------------------------------------------ подписи
 
+    /** Названия папок закладок браузера по id: подпись функции «bmf:<id>» (заполняется в loadFolders). */
+    private static final Map<String, String> FOLDER_TITLES = new ConcurrentHashMap<String, String>();
+
     private static String fnLabel(String fn) {
         for (String[] f : FNS) if (f[0].equals(fn)) return f[1];
         for (Ctx c : CTXS) for (String[] f : c.fns) if (f[0].equals(fn)) return f[1];
+        if (fn != null && fn.startsWith("bmf:")) {
+            String t = FOLDER_TITLES.get(fn.substring(4));
+            return "📂 Папка: " + (t == null ? "закладок" : t);
+        }
         return null;
+    }
+
+    /**
+     * Папки закладок модуля «Браузер»: {id, название}. Читаются из его настроек (файл PREFS из Browser.java),
+     * названия запоминаются для подписей уже назначенных кнопок.
+     */
+    private List<String[]> loadFolders() {
+        List<String[]> out = new ArrayList<String[]>();
+        Context c = ctx;
+        if (c == null) return out;
+        try {
+            String raw = c.getSharedPreferences("module________", Context.MODE_PRIVATE).getString("bookmarks", null);
+            if (raw == null) return out;
+            org.json.JSONArray a = raw.trim().startsWith("{")
+                    ? new org.json.JSONObject(raw).optJSONArray("items") : new org.json.JSONArray(raw);
+            if (a == null) return out;
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                if (o.optInt("f", 0) != 1) continue;
+                String id = String.valueOf(o.optLong("i"));
+                String t = o.optString("t", "").trim();
+                if (t.length() == 0) t = "Папка";
+                FOLDER_TITLES.put(id, t);
+                out.add(new String[]{id, t});
+            }
+        } catch (Throwable ignored) { }
+        return out;
     }
 
     private static String fnEmoji(String fn) {
@@ -1688,6 +1740,17 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
                         edit(sig);
                     }
                 });
+            }
+            if (cx == null) {
+                for (final String[] fo : loadFolders()) {
+                    final String fid = "bmf:" + fo[0];
+                    row(null, (fid.equals(cur) ? "✓ " : "") + "📂 Папка: " + fo[1] + " (следующая закладка)", new OnClickListener() {
+                        @Override public void onClick(View v) {
+                            setAct(sig, G[gi], fid);
+                            edit(sig);
+                        }
+                    });
+                }
             }
             row(null, "← Назад", new OnClickListener() { @Override public void onClick(View v) { edit(sig); } });
         }
