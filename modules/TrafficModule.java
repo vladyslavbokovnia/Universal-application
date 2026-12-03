@@ -46,9 +46,9 @@ import java.util.Map;
  * Traffic: индикация сети отдельным модулем (раньше цифры были частью AnTTS).
  *
  * - цифры месячного мобильного трафика (ГБ): одно окно-наложение, не перехватывает касания, тёмный контур;
- * - если подключён Wi-Fi, рядом с цифрами рисуется значок Wi-Fi;
+ * - если подключён Wi-Fi, справа от мобильных цифр рисуется значок Wi-Fi и объём по Wi-Fi за тот же период;
  * - пока идёт приём данных, цифры (по мобильной сети) или значок Wi-Fi (по Wi-Fi) плавно пульсируют так же,
- *   как полоса заряда: пульсирует только белая заливка, тёмный контур остаётся, поэтому цифры не пропадают;
+ *   как полоса заряда и становятся жирнее (настройка): пульсирует только белая заливка, контур остаётся;
  * - полоса заряда внизу экрана (копия полосы из RecentAppsPanel; там она тоже остаётся).
  * Старые значения (угол, размер, день начала периода) берутся из настроек AnTTS, пока не заданы здесь.
  */
@@ -72,6 +72,8 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
     private int outlinePercent = 8;
     private boolean blinkOnDownload = true;   // пульсация при приёме данных
     private boolean showWifi = true;          // значок Wi-Fi
+    private boolean showWifiDigits = true;    // объём по Wi-Fi рядом со значком
+    private int pulseWeight = 2;              // толщина при пульсации: 0 как обычно, 1 жирнее, 2 очень жирные
     private boolean batteryEnabled = true;    // полоса заряда
     private boolean chargeDots;               // при зарядке статичные точки вместо пульсации
 
@@ -94,6 +96,7 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
     private WindowManager.LayoutParams batteryLp;
     private boolean receiverRegistered;
     private String text = "";
+    private String wifiText = "";
     private boolean wifiOn;
     private volatile boolean active;
 
@@ -124,6 +127,8 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             digits = new Digits();
             wifiOn = showWifi && isWifiActive();
             digits.setWifi(wifiOn);
+            wifiText = wifiOn && showWifiDigits ? wifiMonthlyText() : "";
+            digits.setWifiText(wifiText);
             digits.show();
             text = monthlyText();
             digits.setText(text);
@@ -182,6 +187,11 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
                 wifiOn = w;
                 digits.setWifi(w);
             }
+            String wt = wifiOn && showWifiDigits ? wifiMonthlyText() : "";
+            if (!wt.equals(wifiText)) {
+                wifiText = wt;
+                digits.setWifiText(wt);
+            }
             if (blinkOnDownload) updatePulse(); else digits.setPulse(false, false);
             main.postDelayed(this, REFRESH_MS);
         }
@@ -223,6 +233,8 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
         outlinePercent = clamp(cfg.getInt("digits_outline", 8), 2, 20);
         blinkOnDownload = cfg.getBoolean("traffic_blink", true);
         showWifi = cfg.getBoolean("traffic_wifi", true);
+        showWifiDigits = cfg.getBoolean("traffic_wifi_digits", true);
+        pulseWeight = clamp(cfg.getInt("digits_pulse_weight", 2), 0, 2);
         batteryEnabled = batteryPref("battery_bar", true);
         chargeDots = batteryPref("battery_charge_dots", false);
     }
@@ -237,12 +249,16 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.slider("digits_size", "🔠 Размер цифр", "sp", 12, 48, 2, 27));
         l.add(SettingItem.choice("digits_weight", "💪 Толщина цифр", "",
                 Arrays.asList("Тонкие", "Лёгкие", "Обычные"), 0));
+        l.add(SettingItem.choice("digits_pulse_weight", "🔤 Толщина при пульсации", "Во время загрузки цифры становятся жирнее",
+                Arrays.asList("Как обычно", "Жирнее", "Очень жирные"), 2));
         l.add(SettingItem.slider("digits_outline", "🖍 Толщина контура", "%", 2, 20, 1, 8));
         l.add(SettingItem.slider("traffic_start_day", "📅 День начала учётного периода", "", 1, 31, 1, 1));
         l.add(SettingItem.toggle("traffic_blink", "💡 Пульсировать при загрузке",
                 "Пока идёт приём данных, цифры (мобильная сеть) или значок Wi-Fi плавно пульсируют, как полоса заряда", true));
         l.add(SettingItem.toggle("traffic_wifi", "📡 Значок Wi-Fi",
-                "Когда подключён Wi-Fi, рядом с цифрами показывается значок", true));
+                "Когда подключён Wi-Fi, справа от цифр показывается значок", true));
+        l.add(SettingItem.toggle("traffic_wifi_digits", "📡 Объём по Wi-Fi",
+                "Рядом со значком Wi-Fi цифры: сколько принято и передано по Wi-Fi за учётный период, ГБ", true));
         l.add(SettingItem.section("🔋 Полоса заряда"));
         l.add(SettingItem.toggle("battery_bar", "🔋 Полоса заряда", "Тонкая полоса внизу экрана", true));
         l.add(SettingItem.toggle("battery_charge_dots", "⚫ Точки при зарядке",
@@ -350,11 +366,16 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
     }
 
     /** Мобильный трафик (приём + передача) за учётный период, ГБ; «—», если нет доступа к статистике. */
-    private String monthlyText() {
+    private String monthlyText() { return statsText(ConnectivityManager.TYPE_MOBILE, null); }
+
+    /** Объём по Wi-Fi за тот же период, ГБ. */
+    private String wifiMonthlyText() { return statsText(ConnectivityManager.TYPE_WIFI, ""); }
+
+    private String statsText(int type, String subscriber) {
         try {
             NetworkStatsManager m = (NetworkStatsManager) svc.getSystemService(Context.NETWORK_STATS_SERVICE);
             NetworkStats.Bucket b = m.querySummaryForDevice(
-                    ConnectivityManager.TYPE_MOBILE, null, periodStartMillis(), System.currentTimeMillis());
+                    type, subscriber, periodStartMillis(), System.currentTimeMillis());
             long bytes = Math.max(0L, b.getRxBytes()) + Math.max(0L, b.getTxBytes());
             return String.format(Locale.getDefault(), "%.2f", bytes / 1e9);
         } catch (Throwable t) {
@@ -477,11 +498,13 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
     // ---------------------------------------------------------------- окно
 
     private final class Digits {
-        private final OutlinedText view = new OutlinedText(svc, sizeSp, weight, outlinePercent);
+        private final OutlinedText view = new OutlinedText(svc, sizeSp, weight, outlinePercent, pulseWeight);
         private WindowManager.LayoutParams lp;
         private boolean shown;
 
         void setWifi(boolean on) { view.setWifi(on); }
+
+        void setWifiText(String t) { view.setWifiText(t); }
 
         /** Пульсация цифр и значка Wi-Fi; вызывается только из главного потока. */
         void setPulse(boolean digitsPulse, boolean wifiPulseOn) { view.setPulse(digitsPulse, wifiPulseOn); }
@@ -531,18 +554,23 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
 
     /** Белые цифры и значок Wi-Fi с тонким тёмным контуром; при пульсации меняется только белая заливка. */
     private static final class OutlinedText extends View {
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fill;          // обычная толщина
+        private final Paint stroke;
+        private final Paint fillBold;      // толщина при пульсации (если не «как обычно», то другой шрифт)
+        private final Paint strokeBold;
         private final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF arc = new RectF();
         private final float pad;
         private final float strokeW;
-        private final float thick;      // толщина дуг значка Wi-Fi
+        private final float thick;         // толщина дуг значка Wi-Fi
+        private final float thickBold;     // то же при пульсации
         private final float dotR;
-        private final float radius;     // радиус внешней дуги
+        private final float radius;        // радиус внешней дуги
         private final float glyphW;
-        private final float gap;
+        private final float gap;           // между значком и цифрами Wi-Fi
+        private final float segGap;        // между мобильными цифрами и значком
         private String text = "";
+        private String wifiText = "";
         private boolean wifi;
         private boolean pulseText;
         private boolean pulseWifi;
@@ -555,28 +583,47 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             }
         };
 
-        OutlinedText(Context c, float sizeSp, int weight, int outlinePercent) {
+        OutlinedText(Context c, float sizeSp, int weight, int outlinePercent, int pulseWeight) {
             super(c);
             float px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, c.getResources().getDisplayMetrics());
+            float outline = Math.max(1.5f, px * outlinePercent / 100f);
             Typeface tf = typeface(weight);
-            fill.setTypeface(tf);
-            fill.setTextSize(px);
-            fill.setColor(Color.WHITE);
-            stroke.setTypeface(tf);
-            stroke.setTextSize(px);
-            stroke.setColor(Color.BLACK);
-            stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeWidth(Math.max(1.5f, px * outlinePercent / 100f));
-            stroke.setStrokeJoin(Paint.Join.ROUND);
-            strokeW = stroke.getStrokeWidth();
+            Typeface tfBold = pulseWeight == 0 ? tf : boldTypeface(pulseWeight);
+            fill = textPaint(tf, px);
+            stroke = strokePaint(tf, px, outline);
+            fillBold = textPaint(tfBold, px);
+            strokeBold = strokePaint(tfBold, px, outline);
+            strokeW = outline;
             pad = strokeW;
             float[] thickness = {0.055f, 0.075f, 0.10f};
             thick = Math.max(1.5f, px * thickness[Math.max(0, Math.min(2, weight))]);
-            dotR = Math.max(thick * 0.9f, px * 0.05f);
+            float boldK = pulseWeight == 0 ? 0f : (pulseWeight == 1 ? 0.11f : 0.14f);
+            thickBold = Math.max(thick, px * boldK);
+            dotR = Math.max(thickBold * 0.9f, px * 0.05f);
             radius = px * 0.72f * 0.92f;
-            glyphW = radius * 1.4143f + thick;
+            glyphW = radius * 1.4143f + thickBold;
             gap = px * 0.18f;
+            segGap = px * 0.5f;
             glyph.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        private static Paint textPaint(Typeface tf, float px) {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setTypeface(tf);
+            p.setTextSize(px);
+            p.setColor(Color.WHITE);
+            return p;
+        }
+
+        private static Paint strokePaint(Typeface tf, float px, float width) {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setTypeface(tf);
+            p.setTextSize(px);
+            p.setColor(Color.BLACK);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(width);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            return p;
         }
 
         private static Typeface typeface(int weight) {
@@ -588,10 +635,27 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             return Typeface.create(family, Typeface.NORMAL);
         }
 
+        /** Шрифт для пульсации: 1 жирнее, 2 очень жирный. */
+        private static Typeface boldTypeface(int level) {
+            if (Build.VERSION.SDK_INT >= 28) {
+                return Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), level == 1 ? 600 : 800, false);
+            }
+            return level == 1 ? Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    : Typeface.create("sans-serif", Typeface.BOLD);
+        }
+
         void setText(String t) {
             if (t == null) t = "";
             if (t.equals(text)) return;
             text = t;
+            requestLayout();
+            invalidate();
+        }
+
+        void setWifiText(String t) {
+            if (t == null) t = "";
+            if (t.equals(wifiText)) return;
+            wifiText = t;
             requestLayout();
             invalidate();
         }
@@ -613,6 +677,7 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
                 ticking = true;
                 postDelayed(tick, PULSE_TICK_MS);
             }
+            requestLayout();      // при пульсации шрифт жирнее: ширина текста меняется
             invalidate();
         }
 
@@ -630,12 +695,25 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             super.onDetachedFromWindow();
         }
 
+        private float textWidth() { return (pulseText ? fillBold : fill).measureText(text); }
+
+        private float wifiTextWidth() {
+            return wifiText.isEmpty() ? 0f : gap + (pulseWifi ? fillBold : fill).measureText(wifiText);
+        }
+
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             Paint.FontMetrics fm = fill.getFontMetrics();
-            float g = wifi ? glyphW + gap : 0f;
-            int w = (int) Math.ceil(g + fill.measureText(text) + 2 * pad);
+            float w = 2 * pad + textWidth() + (wifi ? segGap + glyphW + wifiTextWidth() : 0f);
             int h = (int) Math.ceil(fm.descent - fm.ascent + 2 * pad);
-            setMeasuredDimension(Math.max(w, 1), Math.max(h, 1));
+            setMeasuredDimension(Math.max((int) Math.ceil(w), 1), Math.max(h, 1));
+        }
+
+        private void drawLabel(Canvas c, String t, float x, float y, boolean bold, float alpha) {
+            c.drawText(t, x, y, bold ? strokeBold : stroke);
+            Paint f = bold ? fillBold : fill;
+            f.setAlpha((int) (alpha * 255f));
+            c.drawText(t, x, y, f);
+            f.setAlpha(255);
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -643,18 +721,21 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             Paint.FontMetrics fm = fill.getFontMetrics();
             float y = pad - fm.ascent;
             float x = pad;
+            drawLabel(canvas, text, x, y, pulseText, pulseText ? a : 1f);
+            x += textWidth();
             if (wifi) {
-                drawWifi(canvas, x, y, pulseWifi ? a : 1f);
-                x += glyphW + gap;
+                x += segGap;
+                drawWifi(canvas, x, y, pulseWifi ? a : 1f, pulseWifi ? thickBold : thick);
+                x += glyphW;
+                if (!wifiText.isEmpty()) {
+                    x += gap;
+                    drawLabel(canvas, wifiText, x, y, pulseWifi, pulseWifi ? a : 1f);
+                }
             }
-            canvas.drawText(text, x, y, stroke);
-            fill.setAlpha((int) ((pulseText ? a : 1f) * 255f));
-            canvas.drawText(text, x, y, fill);
-            fill.setAlpha(255);
         }
 
         /** Значок Wi-Fi: точка и три дуги над ней; сначала тёмный контур, затем белая заливка. */
-        private void drawWifi(Canvas c, float left, float baseline, float alpha) {
+        private void drawWifi(Canvas c, float left, float baseline, float alpha, float t) {
             float cx = left + glyphW / 2f;
             float cy = baseline - dotR - strokeW / 2f;
             float[] radii = {radius * 0.38f, radius * 0.69f, radius};
@@ -663,7 +744,7 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
                 glyph.setColor(outline ? Color.BLACK : Color.WHITE);
                 glyph.setAlpha(outline ? 255 : (int) (alpha * 255f));
                 glyph.setStyle(Paint.Style.STROKE);
-                glyph.setStrokeWidth(outline ? thick + strokeW : thick);
+                glyph.setStrokeWidth(outline ? t + strokeW : t);
                 for (float r : radii) {
                     arc.set(cx - r, cy - r, cx + r, cy + r);
                     c.drawArc(arc, 225f, 90f, false, glyph);
