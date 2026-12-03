@@ -46,7 +46,7 @@ import java.util.Map;
  * Traffic: индикация сети отдельным модулем (раньше цифры были частью AnTTS).
  *
  * - цифры месячного мобильного трафика (ГБ): одно окно-наложение, не перехватывает касания, тёмный контур;
- * - если подключён Wi-Fi, справа от мобильных цифр рисуется значок Wi-Fi и объём по Wi-Fi за тот же период;
+ * - если подключён Wi-Fi, вместо мобильных цифр показываются значок Wi-Fi и объём по Wi-Fi за тот же период;
  * - пока идёт приём данных, цифры (по мобильной сети) или значок Wi-Fi (по Wi-Fi) плавно пульсируют так же,
  *   как полоса заряда и становятся жирнее (настройка): пульсирует только белая заливка, контур остаётся;
  * - полоса заряда внизу экрана (копия полосы из RecentAppsPanel; там она тоже остаётся).
@@ -257,9 +257,9 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.toggle("traffic_blink", "💡 Пульсировать при загрузке",
                 "Пока идёт приём данных, цифры (мобильная сеть) или значок Wi-Fi плавно пульсируют, как полоса заряда", true));
         l.add(SettingItem.toggle("traffic_wifi", "📡 Значок Wi-Fi",
-                "Когда подключён Wi-Fi, справа от цифр показывается значок (цифры Wi-Fi включаются отдельно)", true));
+                "Когда подключён Wi-Fi, показывается значок (цифры Wi-Fi включаются отдельно)", true));
         l.add(SettingItem.toggle("traffic_wifi_digits", "📡 Объём по Wi-Fi",
-                "Справа от мобильных цифр: сколько принято и передано по Wi-Fi за учётный период, ГБ (можно без значка)", true));
+                "На Wi-Fi вместо мобильных цифр: сколько принято и передано по Wi-Fi за учётный период, ГБ (можно без значка)", true));
         l.add(SettingItem.section("🔋 Полоса заряда"));
         l.add(SettingItem.toggle("battery_bar", "🔋 Полоса заряда", "Тонкая полоса внизу экрана", true));
         l.add(SettingItem.toggle("battery_charge_dots", "⚫ Точки при зарядке",
@@ -706,7 +706,10 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             super.onDetachedFromWindow();
         }
 
-        private float textWidth() { return (pulseText ? fillBold : fill).measureText(text); }
+        /** На Wi-Fi с цифрами Wi-Fi мобильные цифры не показываются: место на экране занимают только цифры Wi-Fi. */
+        private boolean showMobile() { return !(wifi && !wifiText.isEmpty()); }
+
+        private float textWidth() { return showMobile() ? (pulseText ? fillBold : fill).measureText(text) : 0f; }
 
         private float wifiTextWidth() {
             return wifiText.isEmpty() ? 0f : (wifiIcon ? gap : 0f) + (pulseWifi ? fillBold : fill).measureText(wifiText);
@@ -714,7 +717,8 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             Paint.FontMetrics fm = fill.getFontMetrics();
-            float w = 2 * pad + textWidth() + (wifi ? segGap + (wifiIcon ? glyphW : 0f) + wifiTextWidth() : 0f);
+            float w = 2 * pad + textWidth()
+                    + (wifi ? (showMobile() ? segGap : 0f) + (wifiIcon ? glyphW : 0f) + wifiTextWidth() : 0f);
             int h = (int) Math.ceil(fm.descent - fm.ascent + 2 * pad);
             setMeasuredDimension(Math.max((int) Math.ceil(w), 1), Math.max(h, 1));
         }
@@ -732,10 +736,12 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             Paint.FontMetrics fm = fill.getFontMetrics();
             float y = pad - fm.ascent;
             float x = pad;
-            drawLabel(canvas, text, x, y, pulseText, pulseText ? a : 1f);
-            x += textWidth();
+            if (showMobile()) {
+                drawLabel(canvas, text, x, y, pulseText, pulseText ? a : 1f);
+                x += textWidth();
+            }
             if (wifi) {
-                x += segGap;
+                if (showMobile()) x += segGap;
                 if (wifiIcon) {
                     drawWifi(canvas, x, y, pulseWifi ? a : 1f, pulseWifi ? thickBold : thick);
                     x += glyphW;
