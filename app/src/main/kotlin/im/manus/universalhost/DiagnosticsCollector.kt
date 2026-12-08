@@ -11,8 +11,8 @@ import android.widget.Toast
  * Модуль участвует, если у него есть открытый метод `String diagnosticsReport()`; интерфейс не нужен,
  * поэтому модули можно обновлять отдельно от приложения.
  *
- * Если в настройках модуля Linux задан токен GitHub, отчёт заодно уходит в ветку device-logs (см. DiagnosticsUpload),
- * а в конце текста добавляется строка с результатом. Вызывать не из главного потока.
+ * Если выполнен вход в GitHub (модуль Linux, «Войти в GitHub»), отчёт заодно уходит в ветку device-logs
+ * (см. DiagnosticsUpload), а в конце текста добавляется строка с результатом. Вызывать не из главного потока.
  */
 object DiagnosticsCollector {
     fun collect(ctx: Context): String {
@@ -30,10 +30,10 @@ object DiagnosticsCollector {
             any = true
             sb.append("\n######## ").append(p.name).append(" v").append(p.version).append(" ########\n").append(text.trim()).append('\n')
         }
-        if (!any) sb.append("\nAни один модуль не передал отчёт (модули обновляются кнопкой «модули»).\n")
+        if (!any) sb.append("\nНи один модуль не передал отчёт (модули обновляются кнопкой «модули»).\n")
         val report = sb.toString()
         if (!DiagnosticsUpload.configured(ctx)) {
-            return report + "\n(GitHub: токен не задан, настройки модуля Linux)\n"
+            return report + "\n(GitHub: вход не выполнен; настройки модуля Linux, «Войти в GitHub»)\n"
         }
         val r = DiagnosticsUpload.upload(ctx, report)
         val line = if (r.ok) "✅ Отправлено на GitHub: " + r.message else "⚠️ На GitHub не отправлено: " + r.message
