@@ -19,6 +19,14 @@ android {
         ndk { abiFilters 'arm64-v8a' }
     }
 
+    // PRoot запускается как отдельный процесс из nativeLibraryDir: с targetSdk 29+ исполнять файлы из папки данных нельзя,
+    // поэтому библиотеки libproot.so и libproot_loader.so должны лежать в установленном приложении распакованными.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     signingConfigs {
         persistentDebug {
             storeFile file("$rootDir/ci/debug.keystore")
@@ -66,4 +74,51 @@ dependencies {
     // в хост больше не входят: это dep-newpipe.apk и dep-uhm.apk из релиза, их грузит Deps (files/deps).
     implementation project(':dep-api')
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PRoot для модуля Linux: готовая сборка для arm64 из green-green-avk/build-proot-android (MIT), закреплена по коммиту и SHA-256.
+// Статический loader, от системных библиотек зависит только libc и libdl. Кладётся в jniLibs/arm64-v8a под именами libproot.so и
+// libproot_loader.so (так их принимает упаковщик), запуск и переменные окружения см. LinuxBridge.
+// ---------------------------------------------------------------------------------------------------------------------
+def prootCommit = '01f83b8841358450c78333d1b33ab30d4943bec4'
+def prootSha256 = '9629eb30cdf86e95c6ba681f8ab89c6fdaa9eca093d5577163513c99af5ca281'
+def prootBase = new File(buildDir, 'proot')
+def prootLibs = new File(prootBase, 'jniLibs')
+
+tasks.register('fetchProot') {
+    outputs.dir(prootLibs)
+    doLast {
+        prootBase.mkdirs()
+        def tgz = new File(prootBase, 'proot-android-aarch64.tar.gz')
+        def sha = { File f ->
+            if (!f.isFile()) return ''
+            return java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()
+        }
+        if (sha(tgz) != prootSha256) {
+            def url = "https://raw.githubusercontent.com/green-green-avk/build-proot-android/${prootCommit}/packages/proot-android-aarch64.tar.gz"
+            new URL(url).withInputStream { i -> tgz.withOutputStream { o -> o << i } }
+        }
+        if (sha(tgz) != prootSha256) {
+            throw new GradleException('PRoot: контрольная сумма архива не совпала')
+        }
+        project.delete(prootLibs)
+        project.copy {
+            from project.tarTree(project.resources.gzip(tgz))
+            include 'root/bin/proot', 'root/libexec/proot/loader'
+            into new File(prootLibs, 'arm64-v8a')
+            eachFile { fcd ->
+                fcd.relativePath = new org.gradle.api.file.RelativePath(true, fcd.name == 'proot' ? 'libproot.so' : 'libproot_loader.so')
+            }
+            includeEmptyDirs = false
+        }
+    }
+}
+
+android.sourceSets.main.jniLibs.srcDir(prootLibs)
+
+tasks.configureEach { t ->
+    if (t.name.startsWith('merge') && t.name.endsWith('JniLibFolders')) {
+        t.dependsOn('fetchProot')
+    }
 }
