@@ -24,7 +24,7 @@ index 20354d6..3dd7b64 100644
 -    private static final String LOGIN_URL = "https://github.com/settings/tokens/new?description=UniversalHost&scopes=public_repo";
 -    private static final Pattern TOKEN = Pattern.compile("(ghp_|github_pat_)[A-Za-z0-9_]{20,}");
      private static final Pattern ANSI = Pattern.compile(
-             "\\u001b(\\\\[[0-9;?]*[ -/]*[@-~]|\\\\][^\\u0007\\u001b]*(\\u0007|\\u001b\\\\\\\\)|[()][0-9A-Za-z]|[=>78MDEHc])");
+             "\u001b(\\[[0-9;?]*[ -/]*[@-~]|\\][^\u0007\u001b]*(\u0007|\u001b\\\\)|[()][0-9A-Za-z]|[=>78MDEHc])");
  
 @@ -89,11 +82,8 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
      private volatile String pendingSpeech;
