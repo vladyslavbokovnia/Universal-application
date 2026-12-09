@@ -8,10 +8,12 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import kotlin.math.hypot
 
 /**
  * Главное окно модуля (PWA-стиль): отдельная карточка в недавних со значком и именем модуля, внутри только
@@ -62,6 +64,11 @@ class ModuleViewActivity : Activity() {
         val d = resources.displayMetrics.density
         val body: View = if (view is ScrollView) view else ScrollView(this).apply { addView(view) }
 
+        // Шестерёнка крупнее и проще для нажатия: 64dp вместо 52dp, а срабатывает на отпускание даже если палец
+        // сместился до 40dp (обычный onClick в таких случаях отменяется: это на e-ink и при неточном касании часто)
+        val gearSize = (64 * d).toInt()
+        val slop = 40 * d
+
         fun makeGear(): FrameLayout {
             val gear = FrameLayout(this)
             val ring = GradientDrawable()
@@ -70,11 +77,28 @@ class ModuleViewActivity : Activity() {
             ring.setStroke((1 * d).toInt().coerceAtLeast(1), Color.WHITE)
             gear.background = ring
             gear.contentDescription = "Настройки модуля"
-            gear.setOnClickListener { openSettings() }
+            gear.setOnClickListener { openSettings() }       // для спецвозможностей (клик без касания)
+            var downX = 0f
+            var downY = 0f
+            gear.setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = e.rawX
+                        downY = e.rawY
+                        v.isPressed = true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        v.isPressed = false
+                        if (hypot(e.rawX - downX, e.rawY - downY) < slop) openSettings()
+                    }
+                    MotionEvent.ACTION_CANCEL -> v.isPressed = false
+                }
+                true
+            }
             val glyph = GlyphView(this, GlyphView.GEAR)
             glyph.alpha = 0.85f
             gear.addView(glyph, FrameLayout.LayoutParams(-1, -1))
-            gear.setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
+            gear.setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
             return gear
         }
 
@@ -90,7 +114,7 @@ class ModuleViewActivity : Activity() {
             row.gravity = Gravity.CENTER_VERTICAL
             row.setBackgroundColor(Color.BLACK)
             row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(makeGear(), LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()).apply {
+            row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
                 setMargins((4 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
             })
             col.addView(row, LinearLayout.LayoutParams(-1, -2))
@@ -100,8 +124,8 @@ class ModuleViewActivity : Activity() {
             val root = FrameLayout(this)
             root.setBackgroundColor(Color.BLACK)
             root.addView(body, FrameLayout.LayoutParams(-1, -1))
-            root.addView(makeGear(), FrameLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt(), Gravity.BOTTOM or Gravity.END).apply {
-                setMargins(0, 0, (16 * d).toInt(), (16 * d).toInt())
+            root.addView(makeGear(), FrameLayout.LayoutParams(gearSize, gearSize, Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, (12 * d).toInt(), (12 * d).toInt())
             })
             setContentView(root)
         }
