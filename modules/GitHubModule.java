@@ -112,7 +112,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
     private int watchTicks;
 
     @Override public String getName() { return "GitHub"; }
-    @Override public int getVersion() { return 1; }
+    @Override public int getVersion() { return 2; }
     @Override public String getDescription() {
         return "Вход в GitHub через браузер приложения без ручного ввода токена и автоматическая отправка диагностики";
     }
@@ -170,6 +170,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.section("🐙 GitHub"));
         l.add(SettingItem.action("login", "🐙 Войти в GitHub", "Откроет браузер приложения; токен выпустится и сохранится сам, нужен вход в GitHub в профиле браузера"));
         l.add(SettingItem.action("diag", "📤 Отправить диагностику", "Отчёт всех модулей уходит в ветку device-logs репозитория"));
+        l.add(SettingItem.toggle("auto_send", "📤 Отправлять диагностику на GitHub", "Выключите, и кнопка диагностики только копирует отчёт в буфер, ничего не отправляя", true));
         l.add(SettingItem.action("status", "🩺 Состояние", "Вошли ли в GitHub"));
         l.add(SettingItem.action("logout", "🚪 Выйти", "Удалит сохранённый токен"));
         return l;
@@ -192,7 +193,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
         } else if ("diag".equals(key)) {
             new Thread(new Runnable() {
                 @Override public void run() {
-                    String t = DiagnosticsCollector.INSTANCE.collect(c);
+                    String t = DiagnosticsCollector.INSTANCE.collect(c, true);
                     int i = t.lastIndexOf('\n', t.length() - 2);
                     String last = t.substring(i + 1).trim();
                     toast(last);

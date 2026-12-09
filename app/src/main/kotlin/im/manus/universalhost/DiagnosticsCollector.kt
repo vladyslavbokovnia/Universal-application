@@ -24,7 +24,8 @@ import java.util.Locale
  * Вызывать не из главного потока.
  */
 object DiagnosticsCollector {
-    fun collect(ctx: Context): String {
+    @JvmOverloads
+    fun collect(ctx: Context, force: Boolean = false): String {
         val sb = StringBuilder()
         val ver = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (t: Throwable) { "?" }
         sb.append("Universal host ").append(ver).append(" · Android ").append(Build.VERSION.RELEASE)
@@ -41,6 +42,10 @@ object DiagnosticsCollector {
         }
         if (!any) sb.append("\nНи один модуль не передал отчёт (модули обновляются кнопкой «модули»).\n")
         val report = sb.toString()
+        val sendOn = ctx.getSharedPreferences("module_GitHub", Context.MODE_PRIVATE).getBoolean("auto_send", true)
+        if (!force && !sendOn) {
+            return report + "\n(Отправка на GitHub выключена: модуль GitHub, «Отправлять диагностику»)\n"
+        }
         if (!DiagnosticsUpload.configured(ctx)) {
             openIssuePage(ctx)
             return report + "\n(GitHub: через браузер. Отчёт в буфере обмена: вставьте его в новое обращение и нажмите Submit new issue)\n"
