@@ -14,9 +14,9 @@ import java.util.TimeZone
  * Выгрузка диагностики на GitHub: файл diagnostics/latest.txt в ветке device-logs (история версий хранится в коммитах).
  * Ветка не запускает сборку: CI слушает только main.
  *
- * Токен и репозиторий задаются в настройках модуля Linux (SharedPreferences "module_Linux": gh_token, gh_repo).
- * Рекомендуется fine-grained токен только на этот репозиторий с правом Contents: Read and write.
- * Репозиторий публичный, поэтому отчёт виден всем; чтобы оставить его приватным, укажите другой (закрытый) gh_repo.
+ * Токен получает модуль GitHub (вход через браузер приложения) и кладёт в SharedPreferences "module_GitHub" (token);
+ * старый токен из "module_Linux" (gh_token) тоже работает. Репозиторий публичный, поэтому отчёт виден всем;
+ * чтобы оставить его приватным, укажите другой (закрытый) gh_repo в module_Linux.
  */
 object DiagnosticsUpload {
     const val DEFAULT_REPO = "vladyslavbokovnia/Universal-application"
@@ -27,7 +27,11 @@ object DiagnosticsUpload {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("module_Linux", Context.MODE_PRIVATE)
 
-    private fun token(ctx: Context): String = (prefs(ctx).getString("gh_token", "") ?: "").trim()
+    private fun token(ctx: Context): String {
+        val a = (ctx.getSharedPreferences("module_GitHub", Context.MODE_PRIVATE).getString("token", "") ?: "").trim()
+        if (a.isNotEmpty()) return a
+        return (prefs(ctx).getString("gh_token", "") ?: "").trim()
+    }
 
     private fun repo(ctx: Context): String {
         val r = (prefs(ctx).getString("gh_repo", "") ?: "").trim()
@@ -40,7 +44,7 @@ object DiagnosticsUpload {
     @JvmStatic
     fun upload(ctx: Context, text: String): Result {
         val token = token(ctx)
-        if (token.isEmpty()) return Result(false, "нет токена GitHub (настройки модуля Linux)")
+        if (token.isEmpty()) return Result(false, "вход в GitHub не выполнен (модуль GitHub)")
         val repo = repo(ctx)
         return try {
             val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US)
