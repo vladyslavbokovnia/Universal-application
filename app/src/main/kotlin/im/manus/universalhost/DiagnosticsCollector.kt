@@ -1,18 +1,27 @@
 package im.manus.universalhost
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Единый отчёт для диагностики: заголовок приложения и отчёты всех работающих модулей.
  * Модуль участвует, если у него есть открытый метод `String diagnosticsReport()`; интерфейс не нужен,
  * поэтому модули можно обновлять отдельно от приложения.
  *
- * Если выполнен вход в GitHub (модуль Linux, «Войти в GitHub»), отчёт заодно уходит в ветку device-logs
- * (см. DiagnosticsUpload), а в конце текста добавляется строка с результатом. Вызывать не из главного потока.
+ * Куда отчёт уходит на GitHub:
+ *  - без токена (по умолчанию): через браузер. Отчёт копируется в буфер (это делает кнопка диагностики),
+ *    а спустя полторы секунды открывается страница нового обращения (issue) в репозитории. Вход в GitHub (в том
+ *    числе «через Google») делается в браузере самим пользователем, приложение ничего не хранит.
+ *  - с токеном (если он уже сохранён в настройках модуля Linux): сразу в ветку device-logs (см. DiagnosticsUpload).
+ * Вызывать не из главного потока.
  */
 object DiagnosticsCollector {
     fun collect(ctx: Context): String {
@@ -33,7 +42,8 @@ object DiagnosticsCollector {
         if (!any) sb.append("\nНи один модуль не передал отчёт (модули обновляются кнопкой «модули»).\n")
         val report = sb.toString()
         if (!DiagnosticsUpload.configured(ctx)) {
-            return report + "\n(GitHub: вход не выполнен; настройки модуля Linux, «Войти в GitHub»)\n"
+            openIssuePage(ctx)
+            return report + "\n(GitHub: через браузер. Отчёт в буфере обмена: вставьте его в новое обращение и нажмите Submit new issue)\n"
         }
         val r = DiagnosticsUpload.upload(ctx, report)
         val line = if (r.ok) "✅ Отправлено на GitHub: " + r.message else "⚠️ На GitHub не отправлено: " + r.message
@@ -41,5 +51,24 @@ object DiagnosticsCollector {
             Handler(Looper.getMainLooper()).post { Toast.makeText(ctx, line, Toast.LENGTH_LONG).show() }
         } catch (t: Throwable) { }
         return report + "\n" + line + "\n"
+    }
+
+    /**
+     * Открывает страницу нового обращения в браузере. Задержка нужна, чтобы кнопка диагностики успела копировать
+     * отчёт в буфер до того, как приложение уйдёт на задний план.
+     */
+    private fun openIssuePage(ctx: Context) {
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+        val title = "Диагностика " + Build.MODEL + " " + stamp
+        val body = "Вставьте отчёт из буфера обмена вместо этой строки (долгое нажатие, Вставить) и нажмите Submit new issue."
+        val url = "https://github.com/" + DiagnosticsUpload.DEFAULT_REPO + "/issues/new?title=" +
+            Uri.encode(title) + "&body=" + Uri.encode(body)
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (t: Throwable) {
+                Toast.makeText(ctx, "Не удалось открыть браузер: $t", Toast.LENGTH_LONG).show()
+            }
+        }, 1500)
     }
 }
