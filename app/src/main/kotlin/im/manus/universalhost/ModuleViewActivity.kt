@@ -97,6 +97,7 @@ class ModuleViewActivity : Activity() {
             }
             val glyph = GlyphView(this, GlyphView.GEAR)
             glyph.alpha = 0.85f
+            glyph.isClickable = false       // GlyphView по умолчанию кликабелен и съедал касания в центре шестерёнки
             gear.addView(glyph, FrameLayout.LayoutParams(-1, -1))
             gear.setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
             return gear
