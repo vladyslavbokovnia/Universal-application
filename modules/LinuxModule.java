@@ -1,14 +1,9 @@
 package im.manus.plugins;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -63,8 +58,6 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
 
     private static final String PREFS = "module_Linux";
     private static final String PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-    private static final String LOGIN_URL = "https://github.com/settings/tokens/new?description=UniversalHost&scopes=public_repo";
-    private static final Pattern TOKEN = Pattern.compile("(ghp_|github_pat_)[A-Za-z0-9_]{20,}");
     private static final Pattern ANSI = Pattern.compile(
             "\u001b(\\[[0-9;?]*[ -/]*[@-~]|\\][^\u0007\u001b]*(\u0007|\u001b\\\\)|[()][0-9A-Za-z]|[=>78MDEHc])");
 
@@ -89,11 +82,8 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private volatile String pendingSpeech;
     private final StringBuilder ttsBuf = new StringBuilder();
 
-    private boolean watching;
-    private int watchTicks;
-
     @Override public String getName() { return "Linux"; }
-    @Override public int getVersion() { return 4; }
+    @Override public int getVersion() { return 5; }
     @Override public String getDescription() {
         return "Debian под PRoot без root: терминал с озвучкой и команды Linux для других модулей";
     }
@@ -144,7 +134,6 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
         Context c = ctx;
         if (c != null) {
             sb.append(LinuxBridge.status(c)).append('\n');
-            sb.append("GitHub: ").append(token(c).length() > 0 ? "вход выполнен" : "вход не выполнен").append('\n');
             sb.append("Сеанс терминала: ").append(sessAlive ? "работает" : "не запущен").append('\n');
         }
         String t = lastLog;
@@ -178,10 +167,6 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
         l.add(SettingItem.section("🧰 Инструменты"));
         l.add(SettingItem.action("python", "🐍 Поставить Python и git", "Через apt, несколько минут"));
         l.add(SettingItem.action("mtk", "📱 Поставить mtkclient", "Сам поставит Python, git, libusb и libfuse, потом зависимости в /opt/mtkenv; запуск: cd /opt/mtkclient && /opt/mtkenv/bin/python mtk.py --help"));
-        l.add(SettingItem.section("🐙 GitHub"));
-        l.add(SettingItem.action("gh_login", "🐙 Войти в GitHub", "Откроет браузер: нажмите Generate token и значок копирования, токен сохранится сам"));
-        l.add(SettingItem.action("diag", "📤 Отправить диагностику", "То же, что кнопка диагностики в главном окне: отчёт уходит в ветку device-logs"));
-        l.add(SettingItem.action("gh_logout", "🚪 Выйти из GitHub", "Удалит сохранённый токен"));
         l.add(SettingItem.section("🗑"));
         l.add(SettingItem.action("remove", "🗑 Удалить Linux", "Удалит папку files/linux целиком"));
         return l;
@@ -197,18 +182,8 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
             say(s, true);
             return;
         }
-        if ("gh_login".equals(key)) {
-            ghLogin(c);
-            return;
-        }
-        if ("gh_logout".equals(key)) {
-            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("gh_token").apply();
-            toast("🚪 Токен удалён");
-            say("Выход из GitHub выполнен", true);
-            return;
-        }
         if (!"install".equals(key) && !"test".equals(key) && !"python".equals(key) && !"mtk".equals(key)
-                && !"remove".equals(key) && !"diag".equals(key)) {
+                && !"remove".equals(key)) {
             return;     // переключатели хост хранит сам
         }
         if (busy) {
@@ -243,12 +218,6 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
                 run(c, PYTHON_SCRIPT + "python3 --version; git --version\n", 1800000L);
             } else if ("mtk".equals(key)) {
                 run(c, PYTHON_SCRIPT + MTK_SCRIPT, 3600000L);
-            } else if ("diag".equals(key)) {
-                String t = DiagnosticsCollector.INSTANCE.collect(c);
-                int i = t.lastIndexOf('\n', t.length() - 2);
-                String last = t.substring(i + 1).trim();
-                toast(last);
-                say(last.startsWith("✅") ? "Диагностика отправлена" : "Диагностика не отправлена", true);
             } else if ("remove".equals(key)) {
                 LinuxBridge.uninstall(c);
                 log("Linux удалён");
@@ -346,71 +315,6 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
             }
         } catch (IOException e) {
             return null;
-        }
-    }
-
-    // ---------------------------------------------------------------- вход в GitHub через браузер
-
-    private static String token(Context c) {
-        String t = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("gh_token", "");
-        return t == null ? "" : t.trim();
-    }
-
-    /**
-     * Открывает в браузере страницу создания токена с уже заполненными правами (public_repo). Пользователь жмёт
-     * Generate token и значок копирования; пока модуль жив, он раз в две секунды смотрит буфер обмена
-     * (Android отдаёт его только приложению на переднем плане, поэтому токен подхватывается уже при возврате
-     * в хост) и сохраняет токен, если он похож на ghp_… или github_pat_…; буфер очищается.
-     */
-    private void ghLogin(Context c) {
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(LOGIN_URL));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            c.startActivity(i);
-        } catch (Throwable t) {
-            toast("⚠️ Не удалось открыть браузер: " + t);
-            return;
-        }
-        say("Открываю GitHub. Нажмите Generate token, затем значок копирования рядом с токеном. Токен сохранится сам", true);
-        if (watching) {
-            watchTicks = 0;
-            return;
-        }
-        watching = true;
-        watchTicks = 0;
-        final Handler h = main;
-        h.postDelayed(new Runnable() {
-            @Override public void run() {
-                Context cc = ctx;
-                if (cc == null) {
-                    watching = false;
-                    return;
-                }
-                if (grabToken(cc) || ++watchTicks > 300) {
-                    watching = false;
-                    return;
-                }
-                main.postDelayed(this, 2000);
-            }
-        }, 4000);
-    }
-
-    private boolean grabToken(Context c) {
-        try {
-            ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
-            ClipData d = cm.getPrimaryClip();
-            if (d == null || d.getItemCount() == 0) return false;
-            CharSequence t = d.getItemAt(0).coerceToText(c);
-            String s = t == null ? "" : t.toString().trim();
-            if (!TOKEN.matcher(s).matches()) return false;
-            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("gh_token", s).apply();
-            if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
-            else cm.setPrimaryClip(ClipData.newPlainText("", ""));
-            toast("🐙 Вход выполнен");
-            say("Вход в GitHub выполнен", true);
-            return true;
-        } catch (Throwable e) {
-            return false;
         }
     }
 
