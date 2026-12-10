@@ -1,9 +1,8 @@
 diff --git a/app/src/main/java/im/manus/universalhost/LinuxBridge.java b/app/src/main/java/im/manus/universalhost/LinuxBridge.java
-index 0000000..0000000 100644
+index 7c4b978..2ed9375 100644
 --- a/app/src/main/java/im/manus/universalhost/LinuxBridge.java
 +++ b/app/src/main/java/im/manus/universalhost/LinuxBridge.java
-@@ -92,7 +92,18 @@
-      * Выполняет команду в Debian через bash -c под фиктивным root. Вывод (stdout и stderr вместе) возвращается строкой,
+@@ -93,6 +93,17 @@ public final class LinuxBridge {
       * хранится не больше последних 64 КБ. По истечении timeoutMs процесс убивается.
       */
      public static Result exec(Context c, String command, long timeoutMs) throws IOException {
@@ -21,11 +20,7 @@ index 0000000..0000000 100644
          if (!prootAvailable(c)) throw new IOException("в APK нет PRoot (libproot.so)");
          if (!installed(c)) throw new IOException("Linux не установлен");
          File tmp = new File(base(c), "tmp");
-         tmp.mkdirs();
-@@ -119,8 +130,11 @@
-         ProcessBuilder pb = new ProcessBuilder(a);
-         pb.redirectErrorStream(true);
-         pb.directory(base(c));
+@@ -125,6 +136,9 @@ public final class LinuxBridge {
          pb.environment().put("PROOT_LOADER", loader(c).getPath());
          pb.environment().put("PROOT_TMP_DIR", tmp.getPath());
          pb.environment().put("TMPDIR", tmp.getPath());
@@ -34,3 +29,4 @@ index 0000000..0000000 100644
 +        }
  
          final Process p = pb.start();
+         final boolean[] timedOut = new boolean[1];
