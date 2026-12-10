@@ -1,0 +1,197 @@
+diff --git a/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt b/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt
+index 39e653f..0e3e02c 100644
+--- a/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt
++++ b/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt
+@@ -207,7 +207,7 @@ class ModuleSettingsActivity : Activity() {
+             CoreAccessibilityService.instance?.refreshPlugins()
+         }
+         addCompact(enabled, 4)
+-        attach(enabled, null, { speak(says[enabled]?.invoke() ?: "") }, toggles[enabled])
++        attachStd(enabled, null, { says[enabled]?.invoke() ?: "" }, toggles[enabled])
+ 
+         val schema = try {
+             (plugin as? ISettingsProvider)?.getSettingsSchema() ?: emptyList()
+@@ -252,7 +252,7 @@ class ModuleSettingsActivity : Activity() {
+         }
+         for (t in listOf(rename, dissolve)) {
+             addCompact(t, 4)
+-            attach(t, null, { speak(says[t]?.invoke() ?: "") }, toggles[t])
++            attachStd(t, null, { says[t]?.invoke() ?: "" }, toggles[t])
+         }
+         flushGrid()
+     }
+@@ -339,14 +339,16 @@ class ModuleSettingsActivity : Activity() {
+     // ------------------------------------------------------------ жесты: тап, долгое нажатие, перетаскивание
+ 
+     /**
+-     * Тап — озвучить. Долгое нажатие без движения (срабатывает при отпускании) — [onLong], например переключить.
++     * Одиночный тап — [onTap] (открыть), двойной — [onDouble] (озвучить). Долгое нажатие без движения (срабатывает при
++     * отпускании) — [onLong], например переключить.
+      * Долгое нажатие и движение пальцем — перетащить строку на место другой (если [id] задан).
+      */
+     private inner class Gesture(
+         val row: View,
+         val id: String?,
+         val onTap: () -> Unit,
+-        val onLong: (() -> Unit)?
++        val onLong: (() -> Unit)?,
++        val onDouble: (() -> Unit)? = null
+     ) : View.OnTouchListener {
+         private var downX = 0f
+         private var downY = 0f
+@@ -357,6 +359,8 @@ class ModuleSettingsActivity : Activity() {
+         private var dragging = false
+         private var hover: Entry? = null
+         private val slop = ViewConfiguration.get(this@ModuleSettingsActivity).scaledTouchSlop
++        private var lastTapAt = 0L
++        private val pendingTap = Runnable { onTap() }
+ 
+         private val grab = Runnable {
+             grabbed = true
+@@ -447,7 +451,20 @@ class ModuleSettingsActivity : Activity() {
+                     when {
+                         dragging -> finishDrag(true)
+                         grabbed -> onLong?.invoke()
+-                        else -> onTap()
++                        else -> {
++                            val gap = ViewConfiguration.getDoubleTapTimeout().toLong()
++                            val now = android.os.SystemClock.uptimeMillis()
++                            if (onDouble == null) {
++                                onTap()
++                            } else if (now - lastTapAt <= gap) {
++                                lastTapAt = 0
++                                ui.removeCallbacks(pendingTap)
++                                onDouble.invoke()
++                            } else {
++                                lastTapAt = now
++                                ui.postDelayed(pendingTap, gap)
++                            }
++                        }
+                     }
+                     grabbed = false
+                     return true
+@@ -465,8 +482,8 @@ class ModuleSettingsActivity : Activity() {
+     }
+ 
+     /** Вешает жесты на строку и на её логотип (логотип сам перехватывает касания). */
+-    private fun attach(v: View, id: String?, tap: () -> Unit, long: (() -> Unit)?) {
+-        val g = Gesture(v, id, tap, long)
++    private fun attach(v: View, id: String?, tap: () -> Unit, long: (() -> Unit)?, double: (() -> Unit)? = null) {
++        val g = Gesture(v, id, tap, long, double)
+         v.setOnTouchListener(g)
+         if (v is ViewGroup) {
+             for (i in 0 until v.childCount) {
+@@ -476,6 +493,25 @@ class ModuleSettingsActivity : Activity() {
+         }
+     }
+ 
++    /**
++     * Жесты настроек: двойное нажатие озвучивает, одиночное открывает окно модуля (если оно есть, иначе озвучивает),
++     * долгое активирует.
++     */
++    private fun attachStd(v: View, id: String?, say: () -> String, long: (() -> Unit)?) {
++        attach(v, id, { openOrSpeak(say) }, long, { speak(say()) })
++    }
++
++    private fun openOrSpeak(say: () -> String) {
++        val p = try { PluginRegistry.find(this, target) } catch (e: Throwable) { null }
++        if (p is IMainViewProvider) {
++            try {
++                startActivity(ModuleViewActivity.intentFor(this, target))
++                return
++            } catch (e: Throwable) { }
++        }
++        speak(say())
++    }
++
+     /** Ставит строку на экран ([per] > 0 — в сетку по [per] в ряд, иначе на всю ширину) и включает жесты. */
+     private fun place(item: SettingItem, v: View, per: Int) {
+         if (per > 0) {
+@@ -487,7 +523,7 @@ class ModuleSettingsActivity : Activity() {
+         val id = idOf(item)
+         entries.add(Entry(id, v))
+         if (item.type == SettingItem.CUSTOM || item.type == SettingItem.MONITOR) return
+-        attach(v, id, { speak(says[v]?.invoke() ?: plain(item.title)) }, toggles[v])
++        attachStd(v, id, { says[v]?.invoke() ?: plain(item.title) }, toggles[v])
+     }
+ 
+     // ------------------------------------------------------------ логотипы и озвучка
+diff --git a/modules/GitHubModule.java b/modules/GitHubModule.java
+index 0b54a97..03ed228 100644
+--- a/modules/GitHubModule.java
++++ b/modules/GitHubModule.java
+@@ -112,7 +112,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
+     private int watchTicks;
+ 
+     @Override public String getName() { return "GitHub"; }
+-    @Override public int getVersion() { return 2; }
++    @Override public int getVersion() { return 3; }
+     @Override public String getDescription() {
+         return "Вход в GitHub через браузер приложения без ручного ввода токена и автоматическая отправка диагностики";
+     }
+@@ -170,7 +170,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
+         l.add(SettingItem.section("🐙 GitHub"));
+         l.add(SettingItem.action("login", "🐙 Войти в GitHub", "Откроет браузер приложения; токен выпустится и сохранится сам, нужен вход в GitHub в профиле браузера"));
+         l.add(SettingItem.action("diag", "📤 Отправить диагностику", "Отчёт всех модулей уходит в ветку device-logs репозитория"));
+-        l.add(SettingItem.toggle("auto_send", "📤 Отправлять диагностику на GitHub", "Выключите, и кнопка диагностики только копирует отчёт в буфер, ничего не отправляя", true));
++        l.add(SettingItem.toggle("auto_send", "📤 Автоотправка диагностики", "Включено: вывод терминала сам копируется в буфер обмена, а кнопка диагностики отправляет отчёт на GitHub. Выключено: терминал не копируется, диагностика не отправляется", true));
+         l.add(SettingItem.action("status", "🩺 Состояние", "Вошли ли в GitHub"));
+         l.add(SettingItem.action("logout", "🚪 Выйти", "Удалит сохранённый токен"));
+         return l;
+diff --git a/modules/LinuxModule.java b/modules/LinuxModule.java
+index 6813428..21a06c7 100644
+--- a/modules/LinuxModule.java
++++ b/modules/LinuxModule.java
+@@ -1,5 +1,7 @@
+ package im.manus.plugins;
+ 
++import android.content.ClipData;
++import android.content.ClipboardManager;
+ import android.content.Context;
+ import android.graphics.Bitmap;
+ import android.graphics.Color;
+@@ -83,7 +85,7 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
+     private final StringBuilder ttsBuf = new StringBuilder();
+ 
+     @Override public String getName() { return "Linux"; }
+-    @Override public int getVersion() { return 6; }
++    @Override public int getVersion() { return 7; }
+     @Override public String getDescription() {
+         return "Debian под PRoot без root: терминал с озвучкой и команды Linux для других модулей";
+     }
+@@ -638,8 +640,35 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
+     private void onOutput(String clean) {
+         append(clean);
+         speakStream(clean);
++        scheduleCopy();
+     }
+ 
++    /** Если включена автоотправка (модуль GitHub), вывод терминала сам копируется в буфер обмена, чтобы вставить его в чат. */
++    private void scheduleCopy() {
++        Context c = ctx;
++        if (c == null || main == null) return;
++        if (!c.getSharedPreferences("module_GitHub", Context.MODE_PRIVATE).getBoolean("auto_send", true)) return;
++        main.removeCallbacks(copyFlush);
++        main.postDelayed(copyFlush, 1200);
++    }
++
++    private final Runnable copyFlush = new Runnable() {
++        @Override public void run() {
++            Context c = ctx;
++            if (c == null) return;
++            String t;
++            synchronized (TERM) {
++                t = TERM.toString();
++            }
++            if (t.length() > 8000) t = t.substring(t.length() - 8000);
++            if (t.trim().length() == 0) return;
++            try {
++                ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
++                cm.setPrimaryClip(ClipData.newPlainText("Linux", t));
++            } catch (Throwable ignored) { }
++        }
++    };
++
+     private void append(String t) {
+         synchronized (TERM) {
+             TERM.append(t);
