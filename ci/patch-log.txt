@@ -1,0 +1,2 @@
+Checking ci/patches/0006-linuxbridge-fd-env.patch
+error: patch fragment without header at ci/patches/0006-linuxbridge-fd-env.patch:25: @@ -119,8 +130,11 @@
