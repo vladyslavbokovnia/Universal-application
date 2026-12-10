@@ -1,5 +1,7 @@
 package im.manus.plugins;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -83,7 +85,7 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private final StringBuilder ttsBuf = new StringBuilder();
 
     @Override public String getName() { return "Linux"; }
-    @Override public int getVersion() { return 6; }
+    @Override public int getVersion() { return 7; }
     @Override public String getDescription() {
         return "Debian под PRoot без root: терминал с озвучкой и команды Linux для других модулей";
     }
@@ -638,7 +640,34 @@ public class LinuxModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private void onOutput(String clean) {
         append(clean);
         speakStream(clean);
+        scheduleCopy();
     }
+
+    /** Если включена автоотправка (модуль GitHub), вывод терминала сам копируется в буфер обмена, чтобы вставить его в чат. */
+    private void scheduleCopy() {
+        Context c = ctx;
+        if (c == null || main == null) return;
+        if (!c.getSharedPreferences("module_GitHub", Context.MODE_PRIVATE).getBoolean("auto_send", true)) return;
+        main.removeCallbacks(copyFlush);
+        main.postDelayed(copyFlush, 1200);
+    }
+
+    private final Runnable copyFlush = new Runnable() {
+        @Override public void run() {
+            Context c = ctx;
+            if (c == null) return;
+            String t;
+            synchronized (TERM) {
+                t = TERM.toString();
+            }
+            if (t.length() > 8000) t = t.substring(t.length() - 8000);
+            if (t.trim().length() == 0) return;
+            try {
+                ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("Linux", t));
+            } catch (Throwable ignored) { }
+        }
+    };
 
     private void append(String t) {
         synchronized (TERM) {

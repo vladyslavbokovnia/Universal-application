@@ -207,7 +207,7 @@ class ModuleSettingsActivity : Activity() {
             CoreAccessibilityService.instance?.refreshPlugins()
         }
         addCompact(enabled, 4)
-        attach(enabled, null, { speak(says[enabled]?.invoke() ?: "") }, toggles[enabled])
+        attachStd(enabled, null, { says[enabled]?.invoke() ?: "" }, toggles[enabled])
 
         val schema = try {
             (plugin as? ISettingsProvider)?.getSettingsSchema() ?: emptyList()
@@ -252,7 +252,7 @@ class ModuleSettingsActivity : Activity() {
         }
         for (t in listOf(rename, dissolve)) {
             addCompact(t, 4)
-            attach(t, null, { speak(says[t]?.invoke() ?: "") }, toggles[t])
+            attachStd(t, null, { says[t]?.invoke() ?: "" }, toggles[t])
         }
         flushGrid()
     }
@@ -339,14 +339,16 @@ class ModuleSettingsActivity : Activity() {
     // ------------------------------------------------------------ жесты: тап, долгое нажатие, перетаскивание
 
     /**
-     * Тап — озвучить. Долгое нажатие без движения (срабатывает при отпускании) — [onLong], например переключить.
+     * Одиночный тап — [onTap] (открыть), двойной — [onDouble] (озвучить). Долгое нажатие без движения (срабатывает при
+     * отпускании) — [onLong], например переключить.
      * Долгое нажатие и движение пальцем — перетащить строку на место другой (если [id] задан).
      */
     private inner class Gesture(
         val row: View,
         val id: String?,
         val onTap: () -> Unit,
-        val onLong: (() -> Unit)?
+        val onLong: (() -> Unit)?,
+        val onDouble: (() -> Unit)? = null
     ) : View.OnTouchListener {
         private var downX = 0f
         private var downY = 0f
@@ -357,6 +359,8 @@ class ModuleSettingsActivity : Activity() {
         private var dragging = false
         private var hover: Entry? = null
         private val slop = ViewConfiguration.get(this@ModuleSettingsActivity).scaledTouchSlop
+        private var lastTapAt = 0L
+        private val pendingTap = Runnable { onTap() }
 
         private val grab = Runnable {
             grabbed = true
@@ -447,7 +451,20 @@ class ModuleSettingsActivity : Activity() {
                     when {
                         dragging -> finishDrag(true)
                         grabbed -> onLong?.invoke()
-                        else -> onTap()
+                        else -> {
+                            val gap = ViewConfiguration.getDoubleTapTimeout().toLong()
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (onDouble == null) {
+                                onTap()
+                            } else if (now - lastTapAt <= gap) {
+                                lastTapAt = 0
+                                ui.removeCallbacks(pendingTap)
+                                onDouble.invoke()
+                            } else {
+                                lastTapAt = now
+                                ui.postDelayed(pendingTap, gap)
+                            }
+                        }
                     }
                     grabbed = false
                     return true
@@ -465,8 +482,8 @@ class ModuleSettingsActivity : Activity() {
     }
 
     /** Вешает жесты на строку и на её логотип (логотип сам перехватывает касания). */
-    private fun attach(v: View, id: String?, tap: () -> Unit, long: (() -> Unit)?) {
-        val g = Gesture(v, id, tap, long)
+    private fun attach(v: View, id: String?, tap: () -> Unit, long: (() -> Unit)?, double: (() -> Unit)? = null) {
+        val g = Gesture(v, id, tap, long, double)
         v.setOnTouchListener(g)
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) {
@@ -474,6 +491,25 @@ class ModuleSettingsActivity : Activity() {
                 if (c.tag == TAG_LOGO) c.setOnTouchListener(g)
             }
         }
+    }
+
+    /**
+     * Жесты настроек: двойное нажатие озвучивает, одиночное открывает окно модуля (если оно есть, иначе озвучивает),
+     * долгое активирует.
+     */
+    private fun attachStd(v: View, id: String?, say: () -> String, long: (() -> Unit)?) {
+        attach(v, id, { openOrSpeak(say) }, long, { speak(say()) })
+    }
+
+    private fun openOrSpeak(say: () -> String) {
+        val p = try { PluginRegistry.find(this, target) } catch (e: Throwable) { null }
+        if (p is IMainViewProvider) {
+            try {
+                startActivity(ModuleViewActivity.intentFor(this, target))
+                return
+            } catch (e: Throwable) { }
+        }
+        speak(say())
     }
 
     /** Ставит строку на экран ([per] > 0 — в сетку по [per] в ряд, иначе на всю ширину) и включает жесты. */
@@ -487,7 +523,7 @@ class ModuleSettingsActivity : Activity() {
         val id = idOf(item)
         entries.add(Entry(id, v))
         if (item.type == SettingItem.CUSTOM || item.type == SettingItem.MONITOR) return
-        attach(v, id, { speak(says[v]?.invoke() ?: plain(item.title)) }, toggles[v])
+        attachStd(v, id, { says[v]?.invoke() ?: plain(item.title) }, toggles[v])
     }
 
     // ------------------------------------------------------------ логотипы и озвучка

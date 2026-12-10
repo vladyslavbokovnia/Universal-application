@@ -112,7 +112,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
     private int watchTicks;
 
     @Override public String getName() { return "GitHub"; }
-    @Override public int getVersion() { return 2; }
+    @Override public int getVersion() { return 3; }
     @Override public String getDescription() {
         return "Вход в GitHub через браузер приложения без ручного ввода токена и автоматическая отправка диагностики";
     }
@@ -170,7 +170,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.section("🐙 GitHub"));
         l.add(SettingItem.action("login", "🐙 Войти в GitHub", "Откроет браузер приложения; токен выпустится и сохранится сам, нужен вход в GitHub в профиле браузера"));
         l.add(SettingItem.action("diag", "📤 Отправить диагностику", "Отчёт всех модулей уходит в ветку device-logs репозитория"));
-        l.add(SettingItem.toggle("auto_send", "📤 Отправлять диагностику на GitHub", "Выключите, и кнопка диагностики только копирует отчёт в буфер, ничего не отправляя", true));
+        l.add(SettingItem.toggle("auto_send", "📤 Автоотправка диагностики", "Включено: вывод терминала сам копируется в буфер обмена, а кнопка диагностики отправляет отчёт на GitHub. Выключено: терминал не копируется, диагностика не отправляется", true));
         l.add(SettingItem.action("status", "🩺 Состояние", "Вошли ли в GitHub"));
         l.add(SettingItem.action("logout", "🚪 Выйти", "Удалит сохранённый токен"));
         return l;
