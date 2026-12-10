@@ -93,6 +93,17 @@ public final class LinuxBridge {
      * хранится не больше последних 64 КБ. По истечении timeoutMs процесс убивается.
      */
     public static Result exec(Context c, String command, long timeoutMs) throws IOException {
+        return exec(c, command, timeoutMs, null, -1);
+    }
+
+    /**
+     * Как exec(), но если fdEnvName задан и inheritFd >= 0, дочерний процесс получает переменную окружения
+     * fdEnvName со значением inheritFd. Сам файловый дескриптор передаётся не через эту переменную, а через
+     * обычное наследование при fork()+exec() — он должен быть открыт в процессе хоста БЕЗ флага FD_CLOEXEC
+     * до вызова этого метода (см. UsbModule), иначе система закроет его при запуске PRoot. Не проверено на
+     * реальном устройстве: неизвестно, сохраняет ли PRoot такие дескрипторы при трассировке процесса.
+     */
+    public static Result exec(Context c, String command, long timeoutMs, String fdEnvName, int inheritFd) throws IOException {
         if (!prootAvailable(c)) throw new IOException("в APK нет PRoot (libproot.so)");
         if (!installed(c)) throw new IOException("Linux не установлен");
         File tmp = new File(base(c), "tmp");
@@ -125,6 +136,9 @@ public final class LinuxBridge {
         pb.environment().put("PROOT_LOADER", loader(c).getPath());
         pb.environment().put("PROOT_TMP_DIR", tmp.getPath());
         pb.environment().put("TMPDIR", tmp.getPath());
+        if (fdEnvName != null && inheritFd >= 0) {
+            pb.environment().put(fdEnvName, String.valueOf(inheritFd));
+        }
 
         final Process p = pb.start();
         final boolean[] timedOut = new boolean[1];
