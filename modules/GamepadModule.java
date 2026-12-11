@@ -52,6 +52,7 @@ import im.manus.universalhost.IMotionHandler;
 import im.manus.universalhost.IPlugin;
 import im.manus.universalhost.ISettingsProvider;
 import im.manus.universalhost.ISettingsViewProvider;
+import im.manus.universalhost.PluginRegistry;
 import im.manus.universalhost.SettingItem;
 import im.manus.universalhost.ShizukuBridge;
 import im.manus.universalhost.ShizukuResult;
@@ -281,7 +282,7 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "Gamepad"; }
-    @Override public int getVersion() { return 2; }
+    @Override public int getVersion() { return 3; }
     @Override public String getDescription() {
         return "Кнопки, стики и курки геймпада: медиа, система, приложения; профили по приложениям";
     }
@@ -612,6 +613,7 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
     private boolean consumes(int code) {
         PadView v = sPad;
         if (v != null && v.isLearning()) return true;
+        if (bridgeExclusive()) return true;
         SharedPreferences p = prefs();
         if (p == null) return false;
         int profile = currentProfile(p);
@@ -631,6 +633,7 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
             if (down) v.onPhysicalKey(code, ch);
             return true;
         }
+        if (bridgeButton(code, down)) return true;
         SharedPreferences p = prefs();
         if (p == null) return false;
         int profile = currentProfile(p);
@@ -659,6 +662,69 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
             if (s.mask == 0) pressUp(s, t, d, l, p);
         }
         return intercept;
+    }
+
+    private IPlugin bridgePlugin;
+    private long bridgeAt;
+
+    private IPlugin bridge() {
+        Context c = appCtx;
+        if (c == null) return null;
+        long now = SystemClock.uptimeMillis();
+        if (now - bridgeAt > 3000) {
+            bridgeAt = now;
+            try {
+                bridgePlugin = PluginRegistry.INSTANCE.find(c, "LinuxGamepadBridge");
+            } catch (Throwable t) {
+                bridgePlugin = null;
+            }
+        }
+        return bridgePlugin;
+    }
+
+    /** Модуль LinuxGamepadBridge, если он включён и забрал кнопки себе: действия этого модуля не выполняются. */
+    private boolean bridgeExclusive() {
+        IPlugin b = bridge();
+        if (b == null) return false;
+        try {
+            Map<String, Object> m = new HashMap<String, Object>();
+            m.put("cmd", "exclusive");
+            return Boolean.TRUE.equals(b.execute(m));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Передаёт нажатие модулю LinuxGamepadBridge. true: кнопка ушла только в Linux. */
+    private boolean bridgeButton(int code, boolean down) {
+        IPlugin b = bridge();
+        if (b == null) return false;
+        try {
+            Map<String, Object> m = new HashMap<String, Object>();
+            m.put("cmd", "button");
+            m.put("name", bridgeName(code));
+            m.put("down", Boolean.valueOf(down));
+            return Boolean.TRUE.equals(b.execute(m));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    static String bridgeName(int code) {
+        switch (code) {
+            case V_LS_UP: return "LS_UP";
+            case V_LS_DOWN: return "LS_DOWN";
+            case V_LS_LEFT: return "LS_LEFT";
+            case V_LS_RIGHT: return "LS_RIGHT";
+            case V_RS_UP: return "RS_UP";
+            case V_RS_DOWN: return "RS_DOWN";
+            case V_RS_LEFT: return "RS_LEFT";
+            case V_RS_RIGHT: return "RS_RIGHT";
+            default: break;
+        }
+        if (code >= EXTRA_BASE) return "RAW_" + Integer.toHexString(code - EXTRA_BASE);
+        String n = KeyEvent.keyCodeToString(code);
+        return n.startsWith("KEYCODE_") ? n.substring(8) : "KEY_" + code;
     }
 
     private void pressDown(final KeyState s, final String t, final String d, final String l, SharedPreferences p) {
