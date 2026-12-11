@@ -230,8 +230,11 @@ public class UsbModule implements IPlugin, ISettingsProvider {
         final ParcelFileDescriptor pfd;
         try {
             pfd = ParcelFileDescriptor.adoptFd(rawFd);
-            int flags = Os.fcntlVoid(pfd.getFileDescriptor(), OsConstants.F_GETFD);
-            Os.fcntlInt(pfd.getFileDescriptor(), OsConstants.F_SETFD, flags & ~OsConstants.FD_CLOEXEC);
+            // Os.fcntlVoid / Os.fcntlInt скрыты из публичного android.jar: вызываем через отражение
+            java.lang.reflect.Method getFd = Os.class.getMethod("fcntlVoid", java.io.FileDescriptor.class, int.class);
+            java.lang.reflect.Method setFd = Os.class.getMethod("fcntlInt", java.io.FileDescriptor.class, int.class, int.class);
+            int flags = (Integer) getFd.invoke(null, pfd.getFileDescriptor(), OsConstants.F_GETFD);
+            setFd.invoke(null, pfd.getFileDescriptor(), OsConstants.F_SETFD, flags & ~OsConstants.FD_CLOEXEC);
         } catch (Throwable t) {
             busy = false;
             setStatus("не снять FD_CLOEXEC: " + t);
