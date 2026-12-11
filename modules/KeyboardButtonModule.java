@@ -15,6 +15,9 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -57,6 +60,10 @@ import java.util.Map;
  * Gboard, поэтому в настройках есть «Какие значки видит модуль».
  *
  * При остановке модуля режим показа клавиатуры возвращается в «авто», чтобы клавиатура не осталась скрытой.
+ *
+ * Микрофон для голосового ввода: если выбрана Bluetooth-гарнитура, перед нажатием значка голосового ввода
+ * включается её микрофон, как при звонке (Android 12+: setCommunicationDevice, раньше — Bluetooth SCO).
+ * Микрофон отпускается, когда клавиатура закрывается, при другой функции кнопки или по таймеру.
  */
 public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
 
@@ -104,10 +111,22 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     private String infoProblem;             // что было не так с конфигурацией службы при запуске (null — всё в порядке)
     private boolean capsBroken;             // возможности службы = 0: модулем не чинится, нужен свежий APK хоста
 
+    // Bluetooth-микрофон для голосового ввода (гарнитура по профилю звонков, HFP/SCO)
+    private static final long BT_POLL_MS = 150L;
+    private static final long BT_CONNECT_MS = 4000L;
+    private static final long BT_WATCH_MS = 2000L;
+    private boolean btMic;                  // включать Bluetooth-микрофон перед голосовым вводом
+    private String btName = "";             // часть имени гарнитуры; пусто — любая
+    private long btTimeoutMs;               // наибольшая длина диктовки, потом микрофон отпускается
+    private boolean btActive;               // модуль сейчас держит Bluetooth-микрофон
+    private int btSavedMode = AudioManager.MODE_NORMAL;
+    private long btStartedAt;
+    private boolean btImeSeen;              // клавиатура была видна во время диктовки
+
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "KeyboardButton"; }
-    @Override public int getVersion() { return 8; }
+    @Override public int getVersion() { return 9; }
     @Override public String getDescription() {
         return "Кнопка для Gboard: клавиатура, голосовой ввод, буфер обмена, переводчик, выбор клавиатуры";
     }
@@ -139,6 +158,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
 
     @Override
     public void stop() {
+        releaseBtMic();
         active = false;
         if (main != null) main.removeCallbacksAndMessages(null);
         if (svc != null) {
@@ -203,6 +223,11 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         onlyWhenInput = sp.getInt("visibility", 0) == 1;
         haptic = sp.getBoolean("haptic", true);
         menuTimeoutMs = clamp(sp.getInt("menu_timeout", 6), 2, 15) * 1000L;
+        btMic = sp.getInt("voice_mic", 0) == 1;
+        btName = sp.getString("bt_mic_name", "");
+        if (btName == null) btName = "";
+        btName = btName.trim().toLowerCase();
+        btTimeoutMs = clamp(sp.getInt("bt_mic_timeout", 90), 15, 600) * 1000L;
     }
 
     /**
@@ -308,6 +333,12 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 Arrays.asList("Всегда", "Только когда есть поле ввода или клавиатура"), 0));
         l.add(SettingItem.toggle("haptic", "📳 Виброотклик", "При долгом нажатии", true));
         l.add(SettingItem.slider("menu_timeout", "⏱ Автозакрытие меню, сек", "", 2, 15, 1, 6));
+        l.add(SettingItem.section("🎙 Микрофон для голосового ввода"));
+        l.add(SettingItem.choice("voice_mic", "🎙 Микрофон", "Bluetooth: перед голосовым вводом включается микрофон гарнитуры (как при звонке)",
+                Arrays.asList("Обычный (телефона)", "Bluetooth-гарнитура"), 0));
+        l.add(SettingItem.text("bt_mic_name", "🏷 Имя гарнитуры", "Часть имени из списка Bluetooth; пусто — любая подключённая", ""));
+        l.add(SettingItem.slider("bt_mic_timeout", "⏱ Держать микрофон не дольше, сек", "Потом он отпускается, даже если клавиатура открыта", 15, 600, 15, 90));
+        l.add(SettingItem.action("bt_mic_test", "🔍 Какие гарнитуры видит модуль", "Список микрофонов для звонков и какой из них выбран"));
         l.add(SettingItem.section("🧪 Проверка"));
         l.add(SettingItem.action("diag", "🔍 Какие значки видит модуль", "Подписи кнопок в окне клавиатуры; открой клавиатуру и нажми"));
         l.add(SettingItem.action("diag_input", "🔎 Что видит модуль в поле ввода", "Нажми, открой браузер и поставь курсор в поле; через 8 секунд отчёт появится и скопируется в буфер"));
@@ -319,6 +350,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     public void onSettingChanged(String key) {
         if (svc == null || !active) return;
         if ("diag".equals(key)) { toast(diagText()); return; }
+        if ("bt_mic_test".equals(key)) { String r = btDiagText(); copyToClipboard(r); toast(r + "\n(скопировано в буфер обмена)"); return; }
         if ("diag_input".equals(key)) {
             toast("KeyboardButton: открой браузер и поставь курсор в поле ввода — проверю через 8 секунд");
             main.postDelayed(new Runnable() {
@@ -615,16 +647,173 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
 
     private void runFunction(int f) {
         if (svc == null) return;
+        if (f != F_VOICE) releaseBtMic();
         last = f;
         st.edit().putInt("last", f).apply();
         if (button != null) button.invalidate();
         switch (f) {
-            case F_VOICE: imeAction(VOICE_KEYS, "голосовой ввод"); break;
+            case F_VOICE: voiceInput(); break;
             case F_CLIPBOARD: imeAction(CLIPBOARD_KEYS, "буфер обмена"); break;
             case F_TRANSLATE: imeAction(TRANSLATE_KEYS, "переводчик"); break;
             case F_PICKER: showPicker(); break;
             default: toggleKeyboard(); break;
         }
+    }
+
+    // ---------------------------------------------------------------- Bluetooth-микрофон
+
+    private void voiceInput() {
+        if (!btMic) { imeAction(VOICE_KEYS, "голосовой ввод"); return; }
+        if (btActive) { btStartedAt = SystemClock.uptimeMillis(); imeAction(VOICE_KEYS, "голосовой ввод"); return; }
+        AudioManager am = audio();
+        if (am == null) { imeAction(VOICE_KEYS, "голосовой ввод"); return; }
+        String err = startBtMic(am);
+        if (err != null) {
+            toast("KeyboardButton: " + err + " — диктую в обычный микрофон");
+            imeAction(VOICE_KEYS, "голосовой ввод");
+            return;
+        }
+        waitBtMic(am, SystemClock.uptimeMillis());
+    }
+
+    private AudioManager audio() {
+        return svc == null ? null : (AudioManager) svc.getSystemService(Context.AUDIO_SERVICE);
+    }
+
+    /** Android 12+: гарнитуры, через которые можно говорить (профиль звонков или LE Audio). */
+    private List<AudioDeviceInfo> btHeadsets(AudioManager am) {
+        List<AudioDeviceInfo> out = new ArrayList<AudioDeviceInfo>();
+        if (Build.VERSION.SDK_INT < 31) return out;
+        for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+            int t = d.getType();
+            if (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_BLE_HEADSET) out.add(d);
+        }
+        return out;
+    }
+
+    private AudioDeviceInfo pickHeadset(AudioManager am) {
+        for (AudioDeviceInfo d : btHeadsets(am)) {
+            String n = String.valueOf(d.getProductName()).toLowerCase();
+            if (btName.length() == 0 || n.contains(btName)) return d;
+        }
+        return null;
+    }
+
+    /** Включает микрофон гарнитуры. null — получилось (или ждём подключения), иначе текст ошибки. */
+    private String startBtMic(AudioManager am) {
+        try {
+            btSavedMode = am.getMode();
+            if (Build.VERSION.SDK_INT >= 31) {
+                AudioDeviceInfo d = pickHeadset(am);
+                if (d == null) {
+                    return btName.length() == 0 ? "Bluetooth-гарнитура с микрофоном не подключена"
+                            : "не нашёл подключённую гарнитуру «" + btName + "»";
+                }
+                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                if (!am.setCommunicationDevice(d)) {
+                    am.setMode(btSavedMode);
+                    return "Android не дал включить микрофон «" + d.getProductName() + "»";
+                }
+            } else {
+                if (!am.isBluetoothScoAvailableOffCall()) return "этот телефон не даёт включить микрофон гарнитуры вне звонка";
+                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                am.startBluetoothSco();
+                am.setBluetoothScoOn(true);
+            }
+        } catch (SecurityException e) {
+            return "нет разрешения на управление звуком — нужен свежий APK хоста";
+        } catch (Throwable t) {
+            return "не удалось включить Bluetooth-микрофон: " + t;
+        }
+        btActive = true;
+        btImeSeen = false;
+        btStartedAt = SystemClock.uptimeMillis();
+        return null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean btMicReady(AudioManager am) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioDeviceInfo d = am.getCommunicationDevice();
+            if (d == null) return false;
+            int t = d.getType();
+            return t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_BLE_HEADSET;
+        }
+        return am.isBluetoothScoOn();
+    }
+
+    private void waitBtMic(final AudioManager am, final long since) {
+        if (!active || !btActive) return;
+        if (btMicReady(am)) {
+            imeAction(VOICE_KEYS, "голосовой ввод");
+            main.postDelayed(btWatch, BT_WATCH_MS);
+            return;
+        }
+        if (SystemClock.uptimeMillis() - since > BT_CONNECT_MS) {
+            releaseBtMic();
+            toast("KeyboardButton: гарнитура не включила микрофон за " + (BT_CONNECT_MS / 1000) + " с — диктую в обычный микрофон");
+            imeAction(VOICE_KEYS, "голосовой ввод");
+            return;
+        }
+        main.postDelayed(new Runnable() {
+            @Override public void run() { waitBtMic(am, since); }
+        }, BT_POLL_MS);
+    }
+
+    /** Отпускает микрофон, когда клавиатура закрылась или вышло время. */
+    private final Runnable btWatch = new Runnable() {
+        @Override public void run() {
+            if (!btActive) return;
+            boolean ime = false;
+            try { ime = imeVisible(); } catch (Throwable ignored) { }
+            if (ime) btImeSeen = true;
+            boolean expired = SystemClock.uptimeMillis() - btStartedAt > btTimeoutMs;
+            if (expired || (btImeSeen && !ime)) { releaseBtMic(); return; }
+            if (main != null) main.postDelayed(this, BT_WATCH_MS);
+        }
+    };
+
+    @SuppressWarnings("deprecation")
+    private void releaseBtMic() {
+        if (!btActive) return;
+        btActive = false;
+        if (main != null) main.removeCallbacks(btWatch);
+        AudioManager am = audio();
+        if (am == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                am.clearCommunicationDevice();
+            } else {
+                am.setBluetoothScoOn(false);
+                am.stopBluetoothSco();
+            }
+            am.setMode(btSavedMode);
+        } catch (Throwable ignored) { }
+    }
+
+    private String btDiagText() {
+        AudioManager am = audio();
+        if (am == null) return "KeyboardButton: звук недоступен";
+        StringBuilder sb = new StringBuilder("Микрофон для голосового ввода: ")
+                .append(btMic ? "Bluetooth" : "обычный")
+                .append(btName.length() > 0 ? ", имя «" + btName + "»" : "").append('\n');
+        if (Build.VERSION.SDK_INT >= 31) {
+            List<AudioDeviceInfo> l = btHeadsets(am);
+            if (l.isEmpty()) sb.append("Гарнитур с микрофоном не видно (подключи по Bluetooth; нужна поддержка звонков)\n");
+            for (AudioDeviceInfo d : l) {
+                sb.append("• ").append(d.getProductName())
+                        .append(d.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET ? " (LE Audio)" : " (звонки, SCO)");
+                if (btName.length() > 0 && String.valueOf(d.getProductName()).toLowerCase().contains(btName)) sb.append(" ← выбрана");
+                sb.append('\n');
+            }
+            AudioDeviceInfo cur = am.getCommunicationDevice();
+            sb.append("Сейчас для разговора: ").append(cur == null ? "—" : cur.getProductName() + " (тип " + cur.getType() + ")");
+        } else {
+            sb.append("Android ").append(Build.VERSION.RELEASE).append(": гарнитура выбирается системой (последняя подключённая)\n")
+                    .append("Микрофон гарнитуры вне звонка: ").append(am.isBluetoothScoAvailableOffCall() ? "можно" : "нельзя");
+        }
+        if (btActive) sb.append("\nМодуль сейчас держит Bluetooth-микрофон");
+        return sb.toString();
     }
 
     private String diagText() {
