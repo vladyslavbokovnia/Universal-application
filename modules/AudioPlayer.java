@@ -1446,6 +1446,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
                     .setContentTitle(t == null ? "Аудиоплеер" : t.title)
                     .setContentText(t == null ? "" : t.artist)
                     .setOngoing(isPlaying())
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .addAction(android.R.drawable.ic_media_previous, "Назад", pi(A_PREV))
                     .addAction(isPlaying() ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
                             "Пауза/Играть", pi(A_TOGGLE))
