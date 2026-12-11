@@ -1,0 +1,72 @@
+Сборка упала. Коммит: 02752a9: KeyboardButton: голосовой ввод через микрофон Bluetooth-гарнитуры
+
+=== Первые ошибки ===
+319:modules/UsbModule.java:233: error: cannot find symbol
+320-            int flags = Os.fcntlVoid(pfd.getFileDescriptor(), OsConstants.F_GETFD);
+321-                          ^
+322-  symbol:   method fcntlVoid(FileDescriptor,int)
+323-  location: class Os
+--
+326:::error title=Module UsbModule failed::warning: [options] bootstrap class path not set in conjunction with -source 8%0Amodules/UsbModule.java:233: error: cannot find symbol%0A            int flags = Os.fcntlVoid(pfd.getFileDescriptor(), OsConstants.F_GETFD);%0A                          ^%0A  symbol:   method fcntlVoid(FileDescriptor,int)%0A  location: class Os%0A1 error%0A1 warning
+
+=== Хвост вывода ===
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/AppImagesActivity.kt:77:27 'fun queryIntentActivities(p0: Intent, p1: Int): (Mutable)List<ResolveInfo!>' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:130:30 'static field EXTRA_SHORTCUT_INTENT: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:131:30 'static field EXTRA_SHORTCUT_NAME: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:136:36 'static field EXTRA_SHORTCUT_ICON: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:139:24 'static field EXTRA_SHORTCUT_ICON_RESOURCE: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:151:30 'static field EXTRA_SHORTCUT_INTENT: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:152:30 'static field EXTRA_SHORTCUT_NAME: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:154:24 'static field EXTRA_SHORTCUT_ICON_RESOURCE: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/DiagnosticsCollector.kt:30:44 'fun getPackageInfo(p0: String, p1: Int): PackageInfo!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/MainActivity.kt:152:61 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:107:60 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:116:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:117:52 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:824:20 'fun getApplicationInfo(p0: String, p1: Int): ApplicationInfo' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:839:27 'fun queryIntentActivities(p0: Intent, p1: Int): (Mutable)List<ResolveInfo!>' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleUpdater.kt:259:26 'fun getPackageInfo(p0: String, p1: Int): PackageInfo!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleWakeActivity.kt:60:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+
+> Task :app:compileDebugJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:processDebugJavaRes
+> Task :app:mergeDebugJavaResource
+> Task :app:dexBuilderDebug
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+
+BUILD SUCCESSFUL in 1m
+194 actionable tasks: 194 executed
+Building module: AlarmClock
+Building module: AnTTSModule
+Building module: AudioPlayer
+Building module: Browser
+Building module: BtRemoteModule
+Building module: ClockWallpaperModule
+Building module: Flashlight
+Building module: GamepadModule
+Building module: GitHubModule
+Building module: KeyboardButtonModule
+Building module: KeyboardModule
+Building module: LinuxModule
+Building module: RadioGesturesModule
+Building module: RecentAppsPanelModule
+Building module: ShizukuModule
+Building module: TrafficModule
+Building module: UsbModule
+warning: [options] bootstrap class path not set in conjunction with -source 8
+modules/UsbModule.java:233: error: cannot find symbol
+            int flags = Os.fcntlVoid(pfd.getFileDescriptor(), OsConstants.F_GETFD);
+                          ^
+  symbol:   method fcntlVoid(FileDescriptor,int)
+  location: class Os
+1 error
+1 warning
+::error title=Module UsbModule failed::warning: [options] bootstrap class path not set in conjunction with -source 8%0Amodules/UsbModule.java:233: error: cannot find symbol%0A            int flags = Os.fcntlVoid(pfd.getFileDescriptor(), OsConstants.F_GETFD);%0A                          ^%0A  symbol:   method fcntlVoid(FileDescriptor,int)%0A  location: class Os%0A1 error%0A1 warning
