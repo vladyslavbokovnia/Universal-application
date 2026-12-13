@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -20,7 +19,7 @@ import kotlin.math.min
 
 /**
  * Сетка значков без подписей и без рамок.
- * - Тап озвучивает значок, двойной тап открывает его.
+ * - Тап открывает значок (открытие ждёт окно двойного тапа), двойной тап озвучивает его.
  * - Долгое нажатие без движения (срабатывает при отпускании) переключает модуль: включён/выключен.
  * - Долгое нажатие и движение пальцем поднимает значок; отпустить можно
  *   в центре другого значка — слияние (папка или добавление в папку),
@@ -32,6 +31,7 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
 
     private companion object {
         const val DIM_ALPHA = 128   // выключенный модуль: виден на чёрном экране, но тусклее включённого
+        const val DOUBLE_TAP_MS = 400L   // окно двойного тапа: открытие по одному тапу ждёт его конца
     }
 
     class Cell(
@@ -44,9 +44,9 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
     )
 
     interface Listener {
-        /** Один тап: озвучить. */
+        /** Один тап (второго не последовало за окно двойного тапа): открыть. */
         fun onTap(index: Int)
-        /** Двойной тап: открыть. */
+        /** Двойной тап: озвучить. */
         fun onDoubleTap(index: Int)
         /** Долгое нажатие без движения: включить или выключить. */
         fun onLongPress(index: Int)
@@ -73,8 +73,12 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
     private var moved = false
     private var grabbed = false
 
-    private var lastTapIndex = -1
-    private var lastTapTime = 0L
+    private var pendingTapIndex = -1
+    private val pendingTap = Runnable {
+        val i = pendingTapIndex
+        pendingTapIndex = -1
+        if (i in views.indices) listener?.onTap(i)
+    }
 
     private var dragging = false
     private var dragIndex = -1
@@ -112,6 +116,7 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
 
     fun setCells(newCells: List<Cell>) {
         cancelDrag()
+        cancelPendingTap()
         cells.clear()
         cells.addAll(newCells)
         while (views.size > cells.size) removeView(views.removeAt(views.size - 1))
@@ -207,21 +212,28 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
     }
 
     private fun handleTap(index: Int) {
-        val now = SystemClock.uptimeMillis()
-        if (index == lastTapIndex && now - lastTapTime <= 400L) {
-            lastTapIndex = -1
+        if (pendingTapIndex == index) {
+            // второй тап по тому же значку в окне двойного тапа: открытие отменяется, значок озвучивается
+            cancelPendingTap()
             listener?.onDoubleTap(index)
         } else {
-            lastTapIndex = index
-            lastTapTime = now
-            listener?.onTap(index)
+            // первый тап: открытие откладывается до конца окна двойного тапа
+            cancelPendingTap()
+            pendingTapIndex = index
+            postDelayed(pendingTap, DOUBLE_TAP_MS)
         }
+    }
+
+    private fun cancelPendingTap() {
+        removeCallbacks(pendingTap)
+        pendingTapIndex = -1
     }
 
     /** Долгое нажатие: значок «схвачен». Если палец дальше не двигается, при отпускании переключится модуль. */
     private fun grab() {
         if (downIndex !in views.indices || moved) return
         grabbed = true
+        cancelPendingTap()
         parent?.requestDisallowInterceptTouchEvent(true)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }

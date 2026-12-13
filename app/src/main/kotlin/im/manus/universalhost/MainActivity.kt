@@ -25,7 +25,7 @@ import java.util.Locale
 
 /**
  * Экран модулей: только значки, без подписей и рамок.
- * Тап озвучивает значок, двойной тап открывает (модуль: его окно или настройки, папка: её содержимое),
+ * Тап открывает (модуль: его окно или настройки, папка: её содержимое), двойной тап озвучивает значок,
  * долгое нажатие без движения включает или выключает модуль (папку: все модули в ней),
  * долгое нажатие и движение перетаскивает значок: на другой значок — папка.
  *
@@ -413,17 +413,17 @@ class MainActivity : Activity() {
     private val gridListener = object : ModuleGridView.Listener {
         override fun onTap(index: Int) {
             val c = cells.getOrNull(index) ?: return
-            speak(cellLabel(c))
-        }
-
-        override fun onDoubleTap(index: Int) {
-            val c = cells.getOrNull(index) ?: return
             if (c.isFolder) {
                 currentFolder = c.id
                 render()
             } else {
                 openModule(c.id)
             }
+        }
+
+        override fun onDoubleTap(index: Int) {
+            val c = cells.getOrNull(index) ?: return
+            speak(cellLabel(c))
         }
 
         override fun onLongPress(index: Int) {
