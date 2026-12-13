@@ -2,6 +2,8 @@ package im.manus.plugins;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -52,13 +54,21 @@ import im.manus.universalhost.IMotionHandler;
 import im.manus.universalhost.IPlugin;
 import im.manus.universalhost.ISettingsProvider;
 import im.manus.universalhost.ISettingsViewProvider;
-import im.manus.universalhost.PluginRegistry;
 import im.manus.universalhost.SettingItem;
 import im.manus.universalhost.ShizukuBridge;
 import im.manus.universalhost.ShizukuResult;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -128,6 +138,7 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
         {"screenshot", "Скриншот"},
         {"power", "Меню питания"},
         {"flashlight", "Фонарик"},
+        {"linux", "→ Linux (команда из файла в Linux)"},
         {"swipe_up", "Прокрутка вниз (свайп вверх)"},
         {"swipe_down", "Прокрутка вверх (свайп вниз)"},
         {"profile_next", "Следующий профиль (1, 2, 3, авто)"},
@@ -300,6 +311,7 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
         AccessibilityService s = svc;
         if (s instanceof CoreAccessibilityService) ((CoreAccessibilityService) s).setMotionCapture(false);
         stopEvdev();
+        stopLinuxServer();
         h.removeCallbacksAndMessages(null);
         states.clear();
         vstate.clear();
@@ -415,7 +427,140 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
         boolean ev = p == null || p.getBoolean("evdev", true);
         if (ev) startEvdev();
         else stopEvdev();
+        startLinuxServer();
     }
+
+    // ---------------------------------------------------------------- действие «→ Linux»
+
+    private static final int LINUX_PORT = 8765;
+    private volatile boolean linuxRun;
+    private volatile ServerSocket linuxServer;
+    private volatile String linuxError = "";
+    private final List<Socket> linuxClients = new CopyOnWriteArrayList<Socket>();
+    private ExecutorService linuxWriter;
+    private int linuxSent;
+
+    /** Действие «linux» с именем кнопки и типом нажатия: «linux:BUTTON_A:press». */
+    private static String linuxAction(String a, int code, String kind) {
+        return "linux".equals(a) ? "linux:" + bridgeName(code) + ":" + kind : a;
+    }
+
+    static String bridgeName(int code) {
+        switch (code) {
+            case V_LS_UP: return "LS_UP";
+            case V_LS_DOWN: return "LS_DOWN";
+            case V_LS_LEFT: return "LS_LEFT";
+            case V_LS_RIGHT: return "LS_RIGHT";
+            case V_RS_UP: return "RS_UP";
+            case V_RS_DOWN: return "RS_DOWN";
+            case V_RS_LEFT: return "RS_LEFT";
+            case V_RS_RIGHT: return "RS_RIGHT";
+            default: break;
+        }
+        if (code >= EXTRA_BASE) return "RAW_" + Integer.toHexString(code - EXTRA_BASE);
+        String n = KeyEvent.keyCodeToString(code);
+        return n.startsWith("KEYCODE_") ? n.substring(8) : "KEY_" + code;
+    }
+
+    /** Сервер только на 127.0.0.1 (доступен с самого телефона, в том числе из Linux лаунчера); Wi-Fi не нужен. */
+    private synchronized void startLinuxServer() {
+        if (linuxRun) return;
+        linuxRun = true;
+        if (linuxWriter == null) linuxWriter = Executors.newSingleThreadExecutor();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                while (linuxRun) {
+                    ServerSocket ss = null;
+                    try {
+                        ss = new ServerSocket();
+                        ss.setReuseAddress(true);
+                        ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), LINUX_PORT), 8);
+                        linuxServer = ss;
+                        linuxError = "";
+                        while (linuxRun && !ss.isClosed()) {
+                            Socket c = ss.accept();
+                            c.setTcpNoDelay(true);
+                            linuxClients.add(c);
+                        }
+                    } catch (IOException e) {
+                        if (linuxRun) linuxError = "порт " + LINUX_PORT + ": " + e.getMessage();
+                    } finally {
+                        try { if (ss != null) ss.close(); } catch (IOException ignored) { }
+                        if (linuxServer == ss) linuxServer = null;
+                    }
+                    if (!linuxRun) break;
+                    try { Thread.sleep(5000); } catch (InterruptedException e) { break; }
+                }
+            }
+        }, "Gamepad-linux-accept").start();
+    }
+
+    private synchronized void stopLinuxServer() {
+        linuxRun = false;
+        ServerSocket ss = linuxServer;
+        linuxServer = null;
+        try { if (ss != null) ss.close(); } catch (IOException ignored) { }
+        for (Socket c : linuxClients) {
+            try { c.close(); } catch (IOException ignored) { }
+        }
+        linuxClients.clear();
+        if (linuxWriter != null) linuxWriter.shutdownNow();
+        linuxWriter = null;
+    }
+
+    /** «BUTTON_A:press» уходит в Linux строкой «BUTTON_A press». */
+    private void sendLinux(String nameKind) {
+        ExecutorService w = linuxWriter;
+        int i = nameKind.lastIndexOf(':');
+        if (w == null || i < 0) return;
+        final byte[] bytes = (nameKind.substring(0, i) + " " + nameKind.substring(i + 1) + "\n").getBytes();
+        linuxSent++;
+        try {
+            w.execute(new Runnable() {
+                @Override public void run() {
+                    for (Socket c : linuxClients) {
+                        try {
+                            OutputStream o = c.getOutputStream();
+                            o.write(bytes);
+                            o.flush();
+                        } catch (IOException e) {
+                            linuxClients.remove(c);
+                            try { c.close(); } catch (IOException ignored) { }
+                        }
+                    }
+                }
+            });
+        } catch (Throwable ignored) { }
+    }
+
+    private String linuxStatus() {
+        return "Linux: " + (linuxServer != null ? "сервер слушает 127.0.0.1:" + LINUX_PORT : "сервер НЕ запущен " + linuxError)
+                + ", клиентов " + linuxClients.size() + ", отправлено " + linuxSent;
+    }
+
+    private static final String LINUX_SCRIPT =
+            "#!/usr/bin/env bash\n"
+            + "# Кнопки геймпада из универсального приложения. Команды: ~/.config/gamepad-bridge/config\n"
+            + "#   BUTTON_A=notify-send A         короткое нажатие\n"
+            + "#   BUTTON_A:double=...            двойное;  BUTTON_A:long=... удержание\n"
+            + "# Запуск: bash ~/gamepad-bridge.sh &\n"
+            + "PORT=${GAMEPAD_BRIDGE_PORT:-8765}\n"
+            + "CONF=${GAMEPAD_BRIDGE_CONF:-$HOME/.config/gamepad-bridge/config}\n"
+            + "mkdir -p \"$(dirname \"$CONF\")\"; [ -f \"$CONF\" ] || printf '# BUTTON_A=echo A >> /tmp/pad.log\\n' > \"$CONF\"\n"
+            + "while true; do\n"
+            + "  if exec 3<>\"/dev/tcp/127.0.0.1/$PORT\" 2>/dev/null; then\n"
+            + "    while IFS= read -r -u 3 line; do\n"
+            + "      line=${line%$'\\r'}\n"
+            + "      name=${line% *}; kind=${line#* }\n"
+            + "      key=$name; [ \"$kind\" = press ] || key=$name:$kind\n"
+            + "      while IFS='=' read -r k v; do\n"
+            + "        if [ \"$k\" = \"$key\" ] && [ -n \"$v\" ]; then bash -c \"$v\" >/dev/null 2>&1 & break; fi\n"
+            + "      done < \"$CONF\"\n"
+            + "    done\n"
+            + "    exec 3<&-\n"
+            + "  fi\n"
+            + "  sleep 2\n"
+            + "done\n";
 
     // ---------------------------------------------------------------- каналы: служба
 
@@ -613,7 +758,6 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
     private boolean consumes(int code) {
         PadView v = sPad;
         if (v != null && v.isLearning()) return true;
-        if (bridgeExclusive()) return true;
         SharedPreferences p = prefs();
         if (p == null) return false;
         int profile = currentProfile(p);
@@ -633,13 +777,12 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
             if (down) v.onPhysicalKey(code, ch);
             return true;
         }
-        if (bridgeButton(code, down)) return true;
         SharedPreferences p = prefs();
         if (p == null) return false;
         int profile = currentProfile(p);
-        final String t = action(p, profile, code, "t");
-        final String d = action(p, profile, code, "d");
-        final String l = action(p, profile, code, "l");
+        final String t = linuxAction(action(p, profile, code, "t"), code, "press");
+        final String d = linuxAction(action(p, profile, code, "d"), code, "double");
+        final String l = linuxAction(action(p, profile, code, "l"), code, "long");
         if (isNone(t) && isNone(d) && isNone(l)) return false;
         // перехват включён: нажатие забирает геймпад; выключен: действие всё равно срабатывает, а приложение тоже получает нажатие
         boolean intercept = p.getBoolean("intercept_" + profile, true);
@@ -662,69 +805,6 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
             if (s.mask == 0) pressUp(s, t, d, l, p);
         }
         return intercept;
-    }
-
-    private IPlugin bridgePlugin;
-    private long bridgeAt;
-
-    private IPlugin bridge() {
-        Context c = appCtx;
-        if (c == null) return null;
-        long now = SystemClock.uptimeMillis();
-        if (now - bridgeAt > 3000) {
-            bridgeAt = now;
-            try {
-                bridgePlugin = PluginRegistry.INSTANCE.find(c, "LinuxGamepadBridge");
-            } catch (Throwable t) {
-                bridgePlugin = null;
-            }
-        }
-        return bridgePlugin;
-    }
-
-    /** Модуль LinuxGamepadBridge, если он включён и забрал кнопки себе: действия этого модуля не выполняются. */
-    private boolean bridgeExclusive() {
-        IPlugin b = bridge();
-        if (b == null) return false;
-        try {
-            Map<String, Object> m = new HashMap<String, Object>();
-            m.put("cmd", "exclusive");
-            return Boolean.TRUE.equals(b.execute(m));
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /** Передаёт нажатие модулю LinuxGamepadBridge. true: кнопка ушла только в Linux. */
-    private boolean bridgeButton(int code, boolean down) {
-        IPlugin b = bridge();
-        if (b == null) return false;
-        try {
-            Map<String, Object> m = new HashMap<String, Object>();
-            m.put("cmd", "button");
-            m.put("name", bridgeName(code));
-            m.put("down", Boolean.valueOf(down));
-            return Boolean.TRUE.equals(b.execute(m));
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    static String bridgeName(int code) {
-        switch (code) {
-            case V_LS_UP: return "LS_UP";
-            case V_LS_DOWN: return "LS_DOWN";
-            case V_LS_LEFT: return "LS_LEFT";
-            case V_LS_RIGHT: return "LS_RIGHT";
-            case V_RS_UP: return "RS_UP";
-            case V_RS_DOWN: return "RS_DOWN";
-            case V_RS_LEFT: return "RS_LEFT";
-            case V_RS_RIGHT: return "RS_RIGHT";
-            default: break;
-        }
-        if (code >= EXTRA_BASE) return "RAW_" + Integer.toHexString(code - EXTRA_BASE);
-        String n = KeyEvent.keyCodeToString(code);
-        return n.startsWith("KEYCODE_") ? n.substring(8) : "KEY_" + code;
     }
 
     private void pressDown(final KeyState s, final String t, final String d, final String l, SharedPreferences p) {
@@ -1290,6 +1370,10 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
             setManualProfile(a);
             return;
         }
+        if (a.startsWith("linux:")) {
+            sendLinux(a.substring(6));
+            return;
+        }
         if (viaController(s, a) != 0) return;
         if (a.equals("play_pause")) media(s, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
         else if (a.equals("play")) media(s, KeyEvent.KEYCODE_MEDIA_PLAY);
@@ -1650,6 +1734,24 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
         LinearLayout.LayoutParams panelLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         panelLp.topMargin = dp(context, 8);
         root.addView(panel, panelLp);
+        final Context ctx = context;
+        final TextView linuxBtn = new TextView(context);
+        linuxBtn.setText("🐧 Скопировать скрипт для Linux (действие «→ Linux»)");
+        linuxBtn.setTextColor(Color.rgb(120, 190, 255));
+        linuxBtn.setTextSize(14f);
+        linuxBtn.setPadding(dp(context, 8), dp(context, 12), dp(context, 8), dp(context, 12));
+        linuxBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("gamepad-bridge", LINUX_SCRIPT));
+                    pad.note("Скрипт скопирован. В Linux: cat > ~/gamepad-bridge.sh, вставить, Ctrl+D; bash ~/gamepad-bridge.sh &\n" + linuxStatus());
+                } catch (Throwable t) {
+                    pad.note("Не удалось скопировать: " + t);
+                }
+            }
+        });
+        root.addView(linuxBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return root;
     }
