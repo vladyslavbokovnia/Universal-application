@@ -1,0 +1,112 @@
+diff --git a/modules/AudioPlayer.java b/modules/AudioPlayer.java
+index aab70d3..5a62d1d 100644
+--- a/modules/AudioPlayer.java
++++ b/modules/AudioPlayer.java
+@@ -405,6 +405,17 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         return p;
+     }
+ 
++    /** Своя схема геймпада плеера включена (выключатель «pad_enabled»: выключают, когда геймпадом управляет другой модуль). */
++    private boolean padEnabled() {
++        SharedPreferences p = prefs();
++        return p == null || p.getBoolean("pad_enabled", true);
++    }
++
++    /** PadMapper для входящих событий геймпада; null, пока своя схема выключена. */
++    private PadMapper padM() {
++        return padEnabled() ? mapper : null;
++    }
++
+     private static boolean prefsMoved;
+ 
+     /** Фон кнопки: плотный в центре, к краям плавно исчезает (эллиптический градиент). */
+@@ -1517,7 +1528,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+                     // кнопки и стики геймпада: окно видео в фокусе, окно плеера их не получает
+                     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+                         try {
+-                            PadMapper m = mapper;
++                            PadMapper m = padM();
+                             if (m != null && PadMapper.isPadEvent(e) && m.onKeyEvent(e)) return true;
+                         } catch (Throwable t) { }
+                         return super.dispatchKeyEvent(e);
+@@ -1525,7 +1536,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+                     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+                         if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+-                            PadMapper m = mapper;
++                            PadMapper m = padM();
+                             if (m != null) {
+                                 try { m.onMotionEvent(e); } catch (Throwable t) { }
+                             }
+@@ -2991,7 +3002,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         @Override public boolean onGenericMotionEvent(MotionEvent e) {
+             if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+                 fcMotion++;
+-                PadMapper m = mapper;
++                PadMapper m = padM();
+                 if (m != null) {
+                     try { m.onMotionEvent(e); } catch (Throwable t) { }
+                 }
+@@ -3003,7 +3014,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+         @Override public boolean dispatchKeyEvent(KeyEvent e) {
+             try {
+-                PadMapper m = mapper;
++                PadMapper m = padM();
+                 if (m != null && PadMapper.isPadEvent(e)) {
+                     if (e.getAction() == KeyEvent.ACTION_DOWN) fcKeys++;
+                     m.onKeyEvent(e);
+@@ -3170,7 +3181,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+     /** Оси стика из события (служба или окно) -> циферблат. */
+     private void dialMotion(MotionEvent e) {
+         SharedPreferences p = prefs();
+-        if (p == null || !p.getBoolean("dial", true)) return;
++        if (p == null || !p.getBoolean("dial", true) || !padEnabled()) return;
+         if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return;
+         if (e.getActionMasked() != MotionEvent.ACTION_MOVE) return;
+         PlayerView v = boundView;
+@@ -3329,7 +3340,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+             if (!padFocusOn() || appCtx == null) return false;
+             PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+             if (pm == null || pm.isInteractive()) return false;
+-            PadMapper m = mapper;
++            PadMapper m = padM();
+             if (m != null && PadMapper.isPadEvent(e)) return m.onKeyEvent(e);
+         } catch (Throwable t) { }
+         return false;
+@@ -3337,7 +3348,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+     /** Android 14+: службе приходят движения джойстика, пока окно плеера не в фокусе. */
+     @Override public void onMotionEvent(MotionEvent e) {
+-        PadMapper m = mapper;
++        PadMapper m = padM();
+         if (m != null) {
+             try { m.onMotionEvent(e); } catch (Throwable t) { }
+         }
+@@ -3421,6 +3432,8 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         r.add(SettingItem.toggle("pad_focus_fullscreen", "📺 Скрывать строку состояния",
+                 "Пока работает окно фокуса: строка состояния скрыта (потянуть с верхнего края, чтобы показать на время)", true));
+         r.add(SettingItem.section("🎮 Геймпад (окно открыто)"));
++        r.add(SettingItem.toggle("pad_enabled", "🎮 Свои кнопки геймпада в плеере",
++                "Выключено: плеер не реагирует на кнопки, стики и циферблат геймпада (если геймпадом управляет другой модуль, чтобы действия не срабатывали дважды)", true));
+         r.add(SettingItem.custom("pad", "🎮 Кнопки геймпада", "Нажми кнопку на картинке и выбери, что она делает"));
+         r.add(SettingItem.toggle("intercept", "🚫 Перехват кнопок",
+                 "Включено: назначенная кнопка только для плеера", true));
+@@ -3958,7 +3971,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         /** Стики, крестовина и курки в открытом окне плеера (Android 11 и ниже без Shizuku). */
+         @Override public boolean onGenericMotionEvent(MotionEvent e) {
+             if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+-                PadMapper m = mapper;
++                PadMapper m = padM();
+                 if (m != null) {
+                     try { m.onMotionEvent(e); } catch (Throwable t) { }
+                 }
+@@ -3971,7 +3984,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         /** Кнопки геймпада в открытом окне плеера. */
+         @Override public boolean dispatchKeyEvent(KeyEvent e) {
+             try {
+-                PadMapper m = mapper;
++                PadMapper m = padM();
+                 if (m != null && PadMapper.isPadEvent(e) && m.onKeyEvent(e)) return true;
+             } catch (Throwable t) { }
+             return super.dispatchKeyEvent(e);
