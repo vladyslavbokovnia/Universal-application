@@ -1,0 +1,323 @@
+diff --git a/modules/BtRemoteModule.java b/modules/JoysticksModule.java
+similarity index 55%
+copy from modules/BtRemoteModule.java
+copy to modules/JoysticksModule.java
+index 14327c8..6bd59ce 100644
+--- a/modules/BtRemoteModule.java
++++ b/modules/JoysticksModule.java
+@@ -3,3 +3,5 @@ package im.manus.plugins;
+ import android.accessibilityservice.AccessibilityService;
++import android.accessibilityservice.GestureDescription;
+ import android.content.ClipData;
++import android.content.ComponentName;
+ import android.content.ClipboardManager;
+@@ -8,2 +10,4 @@ import android.content.Intent;
+ import android.content.SharedPreferences;
++import android.content.pm.PackageManager;
++import android.content.pm.ResolveInfo;
+ import android.graphics.Bitmap;
+@@ -12,4 +16,14 @@ import android.graphics.Color;
+ import android.graphics.Paint;
++import android.graphics.Path;
++import android.graphics.drawable.Drawable;
++import android.hardware.camera2.CameraCharacteristics;
++import android.hardware.camera2.CameraManager;
+ import android.graphics.RectF;
+ import android.media.AudioManager;
++import android.media.MediaMetadata;
++import android.media.ToneGenerator;
++import android.media.session.MediaController;
++import android.media.session.MediaSessionManager;
++import android.media.session.PlaybackState;
++import android.os.Build;
+ import android.os.Handler;
+@@ -17,2 +31,3 @@ import android.os.Looper;
+ import android.os.SystemClock;
++import android.provider.Settings;
+ import android.view.Gravity;
+@@ -24,2 +39,3 @@ import android.view.ViewGroup;
+ import android.view.accessibility.AccessibilityEvent;
++import android.view.accessibility.AccessibilityNodeInfo;
+ import android.widget.LinearLayout;
+@@ -30,3 +46,5 @@ import im.manus.universalhost.ISettingsProvider;
+ import im.manus.universalhost.ISettingsViewProvider;
+-import im.manus.universalhost.PadMapper;
++import im.manus.universalhost.CoreAccessibilityService;
++import im.manus.universalhost.IKeyHandler;
++import im.manus.universalhost.IMotionHandler;
+ import im.manus.universalhost.SettingItem;
+@@ -35,3 +53,9 @@ import im.manus.universalhost.ShizukuBridge;
+ import java.io.BufferedReader;
++import java.io.IOException;
+ import java.io.InputStreamReader;
++import java.io.OutputStream;
++import java.net.InetAddress;
++import java.net.InetSocketAddress;
++import java.net.ServerSocket;
++import java.net.Socket;
+ import java.lang.reflect.Field;
+@@ -47,2 +71,5 @@ import java.util.Set;
+ import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
+ import java.util.regex.Matcher;
+@@ -51,20 +78,17 @@ import java.util.regex.Pattern;
+ /**
+- * Bluetooth-пульт (TikTok и подобные): кнопки читаются из ядра через Shizuku (getevent), работает и с выключенным экраном.
+- * Нажатие кнопки на пульте открывает её на схеме, и для неё выбираются три действия: одно, двойное, долгое нажатие.
+- * Пока открыт экран настроек, действия не выполняются: нажатия только выбирают кнопку на схеме.
+- * Кнопки-«указка» (клик или свайп по экрану, которыми пульт имитирует касания) различаются по движению: тап или свайп
+- * в какую сторону, поэтому центральная кнопка не срабатывает от стрелок.
+- * Ниже схемы пульта показывается схема геймпада из модуля «Аудиоплеер» (его PadMapper).
+- * Действие «Циферблат»: после его нажатия (голос: «Циферблат») стрелки пульта вверх, вправо, вниз, влево переходят на
+- * 0, 25, 50, 75% трека (по часовой стрелке, как стик-циферблат геймпада), каждый переход озвучивается; выключается тем же действием или сам через несколько секунд.
+- * Контексты «активная программа» (CTXS): пока программа активна (будильник звонит), кнопки работают в её режиме: действия
+- * «при звонке» назначаются отдельно от обычных (на одну кнопку можно повесить и функцию плеера, и действие будильника),
+- * а кнопки без назначения выполняют действие по умолчанию (у будильника это «отложить»). Другая программа добавляется строкой в CTXS.
+- * Настройка «Забирать пульт у Android»: помощник (класс Grab, запускается через Shizuku от имени оболочки) берёт устройства пульта
+- * в исключительное пользование (EVIOCGRAB), Android перестаёт получать их события (указка и клавиши не дёргают экран), а модуль
+- * получает те же события от помощника.
++ * Джойстики: геймпад и Bluetooth-пульт в одном модуле. Кнопки читаются из ядра через Shizuku (getevent), работает и с выключенным
++ * экраном; у геймпада есть ещё два канала службы специальных возможностей (кнопки и, на Android 14+, оси). События одной кнопки из
++ * разных каналов склеиваются.
++ * У каждой кнопки три действия: одно, двойное, долгое нажатие. Одна схема (вкладки «Геймпад» и «Пульт»), одна таблица действий:
++ * команды плеера (ap:), медиа, система, приложения, профили, папки закладок, Linux, циферблат.
++ * Геймпад: четыре профиля (основной и три «для выбранных приложений»), стики как четыре кнопки каждый, курки и крестовина, стик-циферблат.
++ * Пульт: «указка» различается по жесту (тап, свайп), «прыжок указки» выдаёт долгое нажатие, контексты «активная программа» (будильник),
++ * настройка «Забирать пульт у Android» (помощник Grab через Shizuku, EVIOCGRAB).
++ * Команды плеера идут тем же путём, что у пульта: закрытый doPerform модуля «Аудиоплеер» (без плеера: обычные медиа-команды).
++ * Мост в Linux: сервер 127.0.0.1:8765 (строки «ИМЯ press|double|long»), общий для геймпада и пульта.
++ * Старые модули «Геймпад» и «BtRemote» остаются: их настройки переносятся сюда при первом запуске, на время работы этого модуля их нужно выключить.
+  */
+-public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsViewProvider {
++public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsViewProvider, IKeyHandler, IMotionHandler {
+ 
+-    private static final String NAME = "BtRemote";
++    private static final String NAME = "Joysticks";
+     private static final String PREFS = "module_" + NAME;
+@@ -105,2 +129,10 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             {"dial", "🕒 Циферблат: стрелки → 0/25/50/75% трека"},
++            {"play", "▶ Воспроизведение"}, {"pause", "⏸ Пауза"}, {"stop", "⏹ Стоп"}, {"mute", "🔇 Без звука"},
++            {"seek_fwd", "⏭ Перемотка на шаг вперёд (медиасессия)"}, {"seek_back", "⏮ Перемотка на шаг назад (медиасессия)"},
++            {"back", "◀️ Назад"}, {"home", "🏠 Домой"}, {"recents", "🗂 Недавние"}, {"notifications", "🔔 Шторка уведомлений"},
++            {"quick_settings", "⚙️ Быстрые настройки"}, {"lock", "🔒 Заблокировать экран"}, {"screenshot", "📸 Скриншот"},
++            {"power", "⏻ Меню питания"}, {"flashlight", "🔦 Фонарик"},
++            {"swipe_up", "⬆️ Прокрутка вниз (свайп вверх)"}, {"swipe_down", "⬇️ Прокрутка вверх (свайп вниз)"},
++            {"profile_next", "🔁 Профиль геймпада: следующий"}, {"profile_1", "1️⃣ Профиль геймпада 1"}, {"profile_2", "2️⃣ Профиль геймпада 2"},
++            {"profile_3", "3️⃣ Профиль геймпада 3"}, {"profile_auto", "🅰️ Профиль геймпада: автоматически"},
+     };
+@@ -113,2 +145,66 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+ 
++    // ------------------------------------------------------------------ геймпад: схема, профили, действия по умолчанию
++
++    private static final int PROFILES = 4;                 // 0 основной, 1..3 для выбранных приложений
++    private static final int CH_SERVICE = 0, CH_MOTION = 2, CH_EVDEV = 3;   // каналы ввода (номер бита): служба, оси службы, getevent
++
++    /** Кнопки геймпада на схеме: имя, подпись, x, y, радиус, цвет (0 серый, 1 зелёный, 2 красный, 3 синий, 4 жёлтый); поле 1000 × 1250. */
++    private static final Object[][] PAD_SLOTS = {
++            {"BUTTON_L2", "L2", 190, 75, 62, 0}, {"BUTTON_R2", "R2", 810, 75, 62, 0},
++            {"BUTTON_L1", "L1", 190, 215, 62, 0}, {"BUTTON_R1", "R1", 810, 215, 62, 0},
++            {"BUTTON_MODE", "◉", 500, 150, 58, 0}, {"BUTTON_SELECT", "⏴", 385, 300, 48, 0}, {"BUTTON_START", "⏵", 615, 300, 48, 0},
++            {"LS_UP", "▲", 230, 500, 46, 0}, {"LS_LEFT", "◀", 90, 640, 46, 0}, {"BUTTON_THUMBL", "LS", 230, 640, 72, 0},
++            {"LS_RIGHT", "▶", 370, 640, 46, 0}, {"LS_DOWN", "▼", 230, 780, 46, 0},
++            {"BUTTON_Y", "Y", 790, 390, 62, 4}, {"BUTTON_X", "X", 680, 500, 62, 3}, {"BUTTON_B", "B", 900, 500, 62, 2}, {"BUTTON_A", "A", 790, 610, 62, 1},
++            {"DPAD_UP", "▲", 230, 905, 50, 0}, {"DPAD_LEFT", "◀", 115, 1010, 50, 0}, {"DPAD_RIGHT", "▶", 345, 1010, 50, 0}, {"DPAD_DOWN", "▼", 230, 1115, 50, 0},
++            {"RS_UP", "▲", 730, 870, 46, 0}, {"RS_LEFT", "◀", 590, 1010, 46, 0}, {"BUTTON_THUMBR", "RS", 730, 1010, 72, 0},
++            {"RS_RIGHT", "▶", 870, 1010, 46, 0}, {"RS_DOWN", "▼", 730, 1150, 46, 0},
++    };
++
++    /** Действия геймпада по умолчанию (основной профиль): «<кнопка>#<тип>» -> функция. Команды плеера, если он запущен, иначе обычные медиа-команды. */
++    private static final Map<String, String> GDEF = new HashMap<String, String>();
++    private static void gdef(String name, String g, String fn) { GDEF.put("G|" + name + "#" + g, fn); }
++    static {
++        gdef("BUTTON_A", "S", "ap:play_pause");
++        gdef("BUTTON_B", "S", "back");
++        gdef("DPAD_LEFT", "S", "ap:prev");
++        gdef("DPAD_LEFT", "L", "ap:seek_back");
++        gdef("DPAD_RIGHT", "S", "ap:next");
++        gdef("DPAD_RIGHT", "L", "ap:seek_fwd");
++        gdef("DPAD_UP", "S", "vol_up");
++        gdef("DPAD_DOWN", "S", "vol_down");
++        gdef("BUTTON_L1", "S", "ap:seek_back");
++        gdef("BUTTON_R1", "S", "ap:seek_fwd");
++        gdef("BUTTON_START", "S", "recents");
++        gdef("BUTTON_SELECT", "S", "home");
++        gdef("BUTTON_MODE", "S", "notifications");
++        gdef("BUTTON_MODE", "L", "lock");
++        gdef("BUTTON_THUMBL", "S", "flashlight");
++        gdef("BUTTON_THUMBR", "S", "screenshot");
++        gdef("LS_UP", "S", "vol_up");
++        gdef("LS_DOWN", "S", "vol_down");
++        gdef("LS_LEFT", "S", "ap:prev");
++        gdef("LS_RIGHT", "S", "ap:next");
++        gdef("RS_LEFT", "S", "ap:seek_back");
++        gdef("RS_RIGHT", "S", "ap:seek_fwd");
++        gdef("RS_UP", "S", "swipe_down");
++        gdef("RS_DOWN", "S", "swipe_up");
++    }
++
++    /** Команда плеера -> обычная медиа-команда, если «Аудиоплеер» не запущен. */
++    private static final Map<String, String> AP_FALLBACK = new HashMap<String, String>();
++    static {
++        AP_FALLBACK.put("play_pause", "play_pause");
++        AP_FALLBACK.put("next", "next");
++        AP_FALLBACK.put("prev", "prev");
++        AP_FALLBACK.put("seek_back", "seek_back");
++        AP_FALLBACK.put("seek_fwd", "seek_fwd");
++    }
++
++    /** Действия, которые повторяются, пока кнопка геймпада удерживается (если на неё нет двойного и долгого). */
++    private static boolean isRepeatable(String fn) {
++        return "vol_up".equals(fn) || "vol_down".equals(fn) || "seek_fwd".equals(fn) || "seek_back".equals(fn)
++                || "ap:seek_fwd".equals(fn) || "ap:seek_back".equals(fn) || "swipe_up".equals(fn) || "swipe_down".equals(fn);
++    }
++
+     /** Кнопки на схеме: id, подпись, x, y, радиус (поле 1000 × 1500). */
+@@ -126,2 +222,4 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+     private Context ctx;
++    private static volatile Context sCtx;
++    private volatile AccessibilityService svc;
+     private Handler main;
+@@ -152,3 +250,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         boolean down, longFired, suppress;
+-        Runnable longTimer, tapTimer;
++        Runnable longTimer, tapTimer, repeatT;
+     }
+@@ -183,4 +281,4 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+     private static final Pattern ABS_RE = Pattern.compile("(ABS_[A-Z0-9_]+)\\s*:\\s*value\\s+-?\\d+,\\s*min\\s+(-?\\d+),\\s*max\\s+(-?\\d+)");
+-    private final Map<String, Map<String, int[]>> absRange = new HashMap<String, Map<String, int[]>>();
+-    private final Set<String> padPaths = new HashSet<String>();
++    private volatile Map<String, Map<String, int[]>> absRange = new HashMap<String, Map<String, int[]>>();
++    private volatile Set<String> padPaths = new HashSet<String>();
+     private final Map<String, float[]> padAxes = new HashMap<String, float[]>();     // lx, ly, rx, ry, hx, hy, lt, rt
+@@ -205,5 +303,5 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+     @Override public String getName() { return NAME; }
+-    @Override public int getVersion() { return 15; }
++    @Override public int getVersion() { return 1; }
+     @Override public String getDescription() {
+-        return "Bluetooth-пульт через Shizuku: схема кнопок, одно/двойное/долгое нажатие, команды плеера, циферблат по треку, свои назначения при активной программе (будильник)";
++        return "Геймпад и пульт в одном модуле: одна схема кнопок, одно/двойное/долгое нажатие, команды плеера через Shizuku при выключенном экране, мост в Linux, профили геймпада";
+     }
+@@ -214,2 +312,4 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         ctx = context;
++        sCtx = context;
++        if (context instanceof AccessibilityService) svc = (AccessibilityService) context;
+         alive = true;
+@@ -217,2 +317,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++        importOld(context);
+         migrate();
+@@ -220,2 +321,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         ShizukuBridge.addReadyListener(readyCb);
++        applyChannels();
+         startReader();
+@@ -232,2 +334,4 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         killProcess();
++        stopLinuxServer();
++        try { if (svc instanceof CoreAccessibilityService) ((CoreAccessibilityService) svc).setMotionCapture(false); } catch (Throwable ignored) { }
+         if (main != null) main.removeCallbacksAndMessages(null);
+@@ -236,3 +340,12 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+ 
+-    @Override public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) { }
++    @Override
++    public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) {
++        boolean first = svc == null;
++        svc = service;
++        if (first) applyChannels();
++        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getPackageName() != null) {
++            String pkg = event.getPackageName().toString();
++            if (!isIgnoredPackage(service, pkg)) fgPackage = pkg;
++        }
++    }
+ 
+@@ -247,2 +360,8 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         }
++        Object line = data.get("line");
++        if ("linux".equals(data.get("cmd")) && line instanceof String) {      // как у прежнего модуля «Геймпад»: «ИМЯ:вид»
++            String s = (String) line;
++            int i = s.lastIndexOf(':');
++            if (i > 0) { linuxSend(s.substring(0, i), s.substring(i + 1)); return "ok"; }
++        }
+         return null;
+@@ -259,3 +378,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         }
+-        Thread t = new Thread(new Runnable() { @Override public void run() { readLoop(); } }, "BtRemote-getevent");
++        Thread t = new Thread(new Runnable() { @Override public void run() { readLoop(); } }, "Joysticks-getevent");
+         t.setDaemon(true);
+@@ -306,4 +425,4 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             synchronized (lock) { excluded.clear(); excluded.addAll(ex); devDump = dump.toString(); }
+-            padPaths.clear(); padPaths.addAll(pads);
+-            absRange.clear(); absRange.putAll(ranges);
++            padPaths = pads;
++            absRange = ranges;
+         } catch (Throwable t) { }
+@@ -314,2 +433,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             scanExcluded();
++            readStartAt = SystemClock.uptimeMillis();
+             Process p = ShizukuBridge.startProcess("exec getevent -l");
+@@ -349,2 +469,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             curPath = i > 0 ? s.substring(i + 2).trim() : null;
++            scheduleRescan();
+             return;
+@@ -601,3 +722,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         grabState = "запуск…";
+-        Thread t = new Thread(new Runnable() { @Override public void run() { grabLoop(gen); } }, "BtRemote-grab");
++        Thread t = new Thread(new Runnable() { @Override public void run() { grabLoop(gen); } }, "Joysticks-grab");
+         t.setDaemon(true);
+@@ -674,7 +795,7 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+                 dex = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+-                        "UniversalPlugins/BtRemoteModule.dex");
+-            } catch (Throwable t) { dex = new java.io.File("/sdcard/Download/UniversalPlugins/BtRemoteModule.dex"); }
++                        "UniversalPlugins/JoysticksModule.dex");
++            } catch (Throwable t) { dex = new java.io.File("/sdcard/Download/UniversalPlugins/JoysticksModule.dex"); }
+             if (!dex.isFile()) { grabState = "не найден файл модуля: " + dex; sleepMs(10000); continue; }
+             StringBuilder cmd = new StringBuilder("CLASSPATH='").append(dex.getAbsolutePath())
+-                    .append("' exec app_process /system/bin 'im.manus.plugins.BtRemoteModule$Grab'");
++                    .append("' exec app_process /system/bin 'im.manus.plugins.JoysticksModule$Grab'");
+             for (String p : paths) cmd.append(' ').append(p);
+@@ -848,3 +969,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         try { pads = String.valueOf(padPaths); } catch (RuntimeException e) { pads = "?"; }
+-        StringBuilder sb = new StringBuilder("BtRemote v").append(getVersion()).append('\n');
++        StringBuilder sb = new StringBuilder("Joysticks v").append(getVersion()).append('\n').append(linuxStatus()).append('\n');
+         sb.append("Shizuku: ").append(readerState).append('\n');
+@@ -878,9 +999,22 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+ 
+-    /** События геймпада из getevent (поток чтения): кнопки и оси переводятся в события Android и идут в PadMapper плеера. */
++    private static String bridgeName(int code) {
++        String n = KeyEvent.keyCodeToString(code);
++        return n.startsWith("KEYCODE_") ? n.substring(8) : "KEY_" + code;
++    }
++
++    private static boolean isPadEvent(KeyEvent e) {
++        if ((e.getSource() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) return true;
++        return KeyEvent.isGamepadButton(e.getKeyCode());
++    }
++
++    /** События геймпада из getevent (поток чтения): кнопки и оси идут в общую обработку модуля (главный поток). */
+     private void handlePad(String path, String type, String code, String val) {
+         if ("EV_KEY".equals(type)) {
++            final boolean down;
++            if ("DOWN".equals(val)) down = true;
++            else if ("UP".equals(val)) down = false;
++            else return;
+             Integer k = PAD_KEYS.get(code);
+-            if (k == null) return;
+-            if ("DOWN".equals(val)) postPadKey(k.intValue(), true);
+-            else if ("UP".equals(val)) postPadKey(k.intValue(), false);
++            final String name = k != null ? bridgeName(k.intValue()) : code.replaceAll("[^A-Za-z0-9_]", "_");
++            postMain(new Runnable() { @Override public void run() { padRoute(name, down, CH_EVDEV); } });
+             return;
+@@ -892,6 +1026,8 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             boolean changed = false;
+-            for (int i = 0; i < 6; i++) if (a[i] != last[i]) { changed = true; break; }
+-            if (changed) { System.arraycopy(a, 0, last, 0, 8); postPadAxes(a.clone()); }
+-            virt(path, KeyEvent.KEYCODE_BUTTON_L2, a[6]);
+-            virt(path, KeyEvent.KEYCODE_BUTTON_R2, a[7]);
++            for (int i = 0; i < 8; i++) if (a[i] != last[i]) { changed = true; break; }
++            if (changed) {
++                System.arraycopy(a, 0, last, 0, 8);
++                final float[] ac = a.clone();
++                postMain(new Runnable() { @Override public void run() { padAxesMain(CH_EVDEV, ac); } });
++            }
+             return;
