@@ -320,6 +320,10 @@ public class GamepadModule implements IPlugin, ISettingsProvider, ISettingsViewP
 
     @Override
     public Object execute(Map<String, ?> data) {
+        if (data != null && "linux".equals(data.get("cmd")) && data.get("line") instanceof String) {
+            sendLinux((String) data.get("line"));
+            return Boolean.TRUE;
+        }
         return null;
     }
 

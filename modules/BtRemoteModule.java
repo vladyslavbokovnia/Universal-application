@@ -89,6 +89,7 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
 
     /** id функции, подпись (эмодзи в начале рисуется на схеме). "ap:<id>" — команда модуля «Аудиоплеер». */
     private static final String[][] FNS = {
+            {"linux", "🐧 → Linux (команда из файла в Linux)"},
             {"play_pause", "⏯ Пауза / воспроизведение"}, {"next", "⏭ Следующий трек"},
             {"prev", "⏮ Предыдущий трек"}, {"ff", "⏩ Перемотка вперёд"}, {"rw", "⏪ Перемотка назад"},
             {"vol_up", "🔊 Громкость +"}, {"vol_down", "🔉 Громкость −"},
@@ -993,8 +994,26 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
                 if (capLabel != null) capBuf.append("  FIRE ").append(g).append(' ').append(fn).append('\n');
             }
             Runnable cb = pressCb; if (cb != null) cb.run();
-            run(fn);
+            if ("linux".equals(fn)) sendLinux(sig, g);
+            else run(fn);
         }
+    }
+
+    /** Кнопка пульта в Linux: строку «REMOTE_<код> press|double|long» отправляет сервер модуля «Геймпад» (он должен быть включён). */
+    private void sendLinux(String sig, String g) {
+        Context c = ctx;
+        if (c == null) return;
+        String[] parts = sig.split("\\|");
+        String name = "REMOTE_" + (parts.length > 1 ? parts[1] : sig).replaceAll("[^A-Za-z0-9_]", "_");
+        String kind = "D".equals(g) ? "double" : "L".equals(g) ? "long" : "press";
+        try {
+            im.manus.universalhost.IPlugin gp = im.manus.universalhost.PluginRegistry.INSTANCE.find(c, "Gamepad");
+            if (gp == null) return;
+            Map<String, Object> m = new HashMap<String, Object>();
+            m.put("cmd", "linux");
+            m.put("line", name + ":" + kind);
+            gp.execute(m);
+        } catch (Throwable ignored) { }
     }
 
     private KeyState stateOf(String sig) {

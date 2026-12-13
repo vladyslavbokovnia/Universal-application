@@ -24,7 +24,8 @@ import java.security.MessageDigest
  * же. Сравнение по контрольной сумме SHA-256, которую GitHub указывает у файла релиза; если её нет, по размеру
  * и номеру файла релиза, записанному при прошлой загрузке. Файл сначала качается во временный «.tmp» (его
  * загрузчик модулей не видит) и подменяется целиком, так что оборванная загрузка не портит рабочий модуль.
- * Модули, которых нет в релизе, не удаляются.
+ * Модуль, который скачало это обновление раньше, а в релизе его больше нет, удаляется (сначала останавливается).
+ * Файлы, положенные в папку вручную, не трогаются: удаляются только те, что обновление записало в свой журнал.
  *
  * Та же кнопка обновляет и зависимости (dep-newpipe.apk, dep-uhm.apk, см. [Deps]), но только уже скачанные:
  * неустановленную большую библиотеку (Uhm) за проход не качаем, она подтягивается при первом обращении.
@@ -120,8 +121,26 @@ object ModuleUpdater {
                 failed.add(label + ": " + (t.message ?: t.javaClass.simpleName))
             }
         }
+        removeStale(assets, dir, p, updated)
         storeCount(context, "mod_pending", failed.size)
         return Result(updated, same, failed, null, host)
+    }
+
+    private fun removeStale(assets: List<Asset>, dir: File, p: SharedPreferences, updated: MutableList<String>) {
+        val live = assets.map { it.name }.toSet()
+        val stale = p.all.keys.filter { it.startsWith("id_") && NAME.matches(it.removePrefix("id_")) }
+            .map { it.removePrefix("id_") }.filter { it !in live }
+        for (name in stale) {
+            try {
+                val f = File(dir, name)
+                PluginRegistry.evictFile(f, true)
+                if (!f.exists() || f.delete()) {
+                    p.edit().remove("id_$name").apply()
+                    if (f.exists().not()) updated.add("удалён " + name.removeSuffix(".dex"))
+                }
+            } catch (t: Throwable) {
+            }
+        }
     }
 
     /** Нужно ли скачивать модуль: нет файла, или контрольная сумма (а без неё размер и номер файла релиза) другие. */

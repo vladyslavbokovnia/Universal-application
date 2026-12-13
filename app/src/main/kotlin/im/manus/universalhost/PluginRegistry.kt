@@ -40,6 +40,15 @@ object PluginRegistry {
         return result
     }
 
+    /** Забыть модуль из файла, который удалили (stop = true: остановить его, чтобы он отпустил порты и потоки). */
+    @Synchronized
+    fun evictFile(file: File, stop: Boolean) {
+        val e = cache.remove(file.absolutePath) ?: return
+        if (stop) {
+            try { e.plugin?.stop() } catch (t: Throwable) { }
+        }
+    }
+
     fun find(context: Context, name: String): IPlugin? = scan(context).firstOrNull { it.name == name }
 
     /**
