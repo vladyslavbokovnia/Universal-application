@@ -1,0 +1,480 @@
+diff --git a/modules/JoysticksModule.java b/modules/JoysticksModule.java
+--- a/modules/JoysticksModule.java
++++ b/modules/JoysticksModule.java
+@@ -983,3 +1715,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         Ctx cx = activeCtx();
+-        return cx != null ? ctxBound.containsKey(cx.id + "#" + sig + "#" + g) : bound.containsKey(sig + "#" + g);
++        return cx != null ? ctxBound.containsKey(cx.id + "#" + sig + "#" + g) : resolve(sig, g, sig.startsWith("G|") ? curProfile() : 0) != null;
+     }
+@@ -1001,19 +1733,2 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+ 
+-    /** Кнопка пульта в Linux: строку «REMOTE_<код> press|double|long» отправляет сервер модуля «Геймпад» (он должен быть включён). */
+-    private void sendLinux(String sig, String g) {
+-        Context c = ctx;
+-        if (c == null) return;
+-        String[] parts = sig.split("\\|");
+-        String name = "REMOTE_" + (parts.length > 1 ? parts[1] : sig).replaceAll("[^A-Za-z0-9_]", "_");
+-        String kind = "D".equals(g) ? "double" : "L".equals(g) ? "long" : "press";
+-        try {
+-            im.manus.universalhost.IPlugin gp = im.manus.universalhost.PluginRegistry.INSTANCE.find(c, "Gamepad");
+-            if (gp == null) return;
+-            Map<String, Object> m = new HashMap<String, Object>();
+-            m.put("cmd", "linux");
+-            m.put("line", name + ":" + kind);
+-            gp.execute(m);
+-        } catch (Throwable ignored) { }
+-    }
+-
+     private KeyState stateOf(String sig) {
+@@ -1040,2 +1755,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         if (st.longTimer != null) { main.removeCallbacks(st.longTimer); st.longTimer = null; }
++        if (st.repeatT != null) { main.removeCallbacks(st.repeatT); st.repeatT = null; }
+         st.down = true; st.longFired = false; st.suppress = false;
+@@ -1054,3 +1770,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         boolean hasL = has(sig, "L"), hasD = has(sig, "D");
+-        if (!hasL && !hasD) { fire(sig, "S"); return; }
++        if (!hasL && !hasD) { fire(sig, "S"); startRepeat(sig, st); return; }
+         if (hasL) {
+@@ -1070,2 +1786,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         st.down = false;
++        if (st.repeatT != null) { main.removeCallbacks(st.repeatT); st.repeatT = null; }
+         if (st.longTimer != null) { main.removeCallbacks(st.longTimer); st.longTimer = null; }
+@@ -1095,2 +1812,18 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+ 
++    /** Удержание кнопки геймпада повторяет громкость, перемотку и прокрутку (если на кнопку нет двойного и долгого). */
++    private void startRepeat(final String sig, final KeyState st) {
++        if (!sig.startsWith("G|") || uiOpen > 0) return;
++        final String fn = fnFor(sig, "S");
++        if (!isRepeatable(fn)) return;
++        final long t0 = SystemClock.uptimeMillis();
++        st.repeatT = new Runnable() {
++            @Override public void run() {
++                if (!st.down || SystemClock.uptimeMillis() - t0 > 30000 || uiOpen > 0) { st.repeatT = null; return; }
++                JoysticksModule.this.run(fn);
++                main.postDelayed(this, 140);
++            }
++        };
++        main.postDelayed(st.repeatT, 450);
++    }
++
+     private void keyRepeat(String sig) {
+@@ -1129,3 +1862,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         Ctx cx = activeCtx();
+-        if (cx == null) return bound.get(sig + "#" + g);
++        if (cx == null) return resolve(sig, g, sig.startsWith("G|") ? curProfile() : 0);
+         String f = ctxBound.get(cx.id + "#" + sig + "#" + g);
+@@ -1235,3 +1968,2 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         migrateOld();
+-        cleanRemoved();
+         moveAlarmToCtx();
+@@ -1352,3 +2084,8 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         if (c == null || fn == null) return;
+-        if (fn.startsWith("ap:")) { runPlayer(fn.substring(3)); return; }
++        if (fn.startsWith("ap:")) {
++            String id = fn.substring(3);
++            if (playerObj() == null && AP_FALLBACK.containsKey(id)) { run(AP_FALLBACK.get(id)); return; }   // плеер не запущен: обычные медиа-команды
++            runPlayer(id);
++            return;
++        }
+         if ("dial".equals(fn)) { toggleDial(); return; }
+@@ -1356,2 +2093,9 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         if (fn.startsWith("alarm_")) { runAlarm(fn.substring(6)); return; }
++        if (fn.startsWith("app:")) { launchApp(fn.substring(4)); return; }
++        if (fn.startsWith("profile_")) { setManualProfile(fn); return; }
++        try {
++            if (isSystemFn(fn)) { runSystem(fn); return; }
++            if ("flashlight".equals(fn)) { torch(c); return; }
++            if (viaController(c, fn) != 0) return;
++        } catch (Throwable t) { t.printStackTrace(); return; }
+         AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+@@ -1360,6 +2104,8 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             if ("play_pause".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
++            else if ("play".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_PLAY);
++            else if ("pause".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_PAUSE);
+             else if ("next".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_NEXT);
+             else if ("prev".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+-            else if ("ff".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);
+-            else if ("rw".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_REWIND);
++            else if ("ff".equals(fn) || "seek_fwd".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);
++            else if ("rw".equals(fn) || "seek_back".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_REWIND);
+             else if ("stop".equals(fn)) media(am, KeyEvent.KEYCODE_MEDIA_STOP);
+@@ -1426,2 +2172,10 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         for (Ctx c : CTXS) for (String[] f : c.fns) if (f[0].equals(fn)) return f[1];
++        if (fn != null && fn.startsWith("app:")) {
++            String pkg = fn.substring(4);
++            Context sc = sCtx;
++            if (sc != null) {
++                try { return "📱 " + sc.getPackageManager().getApplicationLabel(sc.getPackageManager().getApplicationInfo(pkg, 0)); } catch (Throwable ignored) { }
++            }
++            return "📱 " + pkg;
++        }
+         if (fn != null && fn.startsWith("bmf:")) {
+@@ -1472,2 +2226,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         String g = p[1];
++        if ("G".equals(p[0])) return "🎮 " + g;
+         if ("K".equals(p[0])) return g + dev;
+@@ -1496,4 +2251,4 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         List<SettingItem> l = new ArrayList<SettingItem>();
+-        l.add(SettingItem.section("🎛 Схема пульта"));
+-        l.add(SettingItem.custom("view", "🎛 Пульт и геймпад", "Нажмите кнопку на пульте, потом выберите действия"));
++        l.add(SettingItem.section("🎮🎛 Схема геймпада и пульта"));
++        l.add(SettingItem.custom("view", "🎮🎛 Геймпад и пульт", "Нажмите кнопку на устройстве или на схеме, потом выберите действия"));
+         l.add(SettingItem.section("⚙ Параметры"));
+@@ -1501,7 +2256,16 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         l.add(SettingItem.slider("double_ms", "⚡ Пауза двойного нажатия, мс", "Чем больше, тем позже сработает одиночное", 150, 800, 25, 350));
++        l.add(SettingItem.slider("seek_s", "⏩ Шаг перемотки, с", "Перемотка кнопками геймпада через медиасессию", 3, 60, 1, 10));
+         l.add(SettingItem.slider("swipe_min", "📏 Порог свайпа указки", "Меньше порога — тап, больше — свайп", 2, 500, 2, 20));
+-        l.add(SettingItem.slider("dial_sec", "🕒 Циферблат: ждать стрелку, с", "Через сколько секунд без нажатий стрелок режим «Циферблат» выключится сам", 3, 30, 1, 10));
++        l.add(SettingItem.slider("dial_sec", "🕒 Циферблат пульта: ждать стрелку, с", "Через сколько секунд без нажатий стрелок режим «Циферблат» выключится сам", 3, 30, 1, 10));
++        l.add(SettingItem.section("🎮 Геймпад"));
++        l.add(SettingItem.toggle("pad_dial", "🕒 Стик-циферблат", "Стик: вверх 0%, вправо 25%, вниз 50%, влево 75% трека; пока стик отклонён, плеер идёт на это место", true));
++        l.add(SettingItem.toggle("pad_dial_left", "↔ Циферблат на левом стике", "Выключено: на правом", false));
++        l.add(SettingItem.toggle("direct_control", "🎯 Команды прямо плееру", "Пауза, треки и перемотка идут медиасессии плеера, а не медиаклавишей (нужен доступ к уведомлениям)", true));
++        l.add(SettingItem.toggle("axes_service", "🕹 Оси через службу (Android 14+)", "Стики, курки и крестовина через службу специальных возможностей; перехваченные оси другим приложениям не доходят", true));
++        l.add(SettingItem.toggle("linux_bridge", "🐧 Мост в Linux", "Сервер 127.0.0.1:8765 для действия «→ Linux»; порт должен быть свободен (старый модуль «Геймпад» выключить)", true));
++        l.add(SettingItem.action("grant_notifications", "🔔 Доступ к уведомлениям", "Открывает настройки: он нужен для команд медиасессии и выбора профиля по плееру"));
++        l.add(SettingItem.section("🎛 Пульт"));
+         l.add(SettingItem.toggle("grab", "🛡 Забирать пульт у Android", "Пока включено, Android не получает события пульта (указка и клавиши не дёргают экран), их читает только модуль. Нужен Shizuku. Выключено — как раньше", false));
+-        l.add(SettingItem.action("restart", "🔄 Перезапустить чтение", "Если пульт переподключали"));
+-        l.add(SettingItem.action("unbind_all", "🗑 Сбросить все назначения", "Кнопки и действия"));
++        l.add(SettingItem.action("restart", "🔄 Перезапустить чтение", "Если пульт или геймпад переподключали"));
++        l.add(SettingItem.action("unbind_all", "🗑 Сбросить все назначения", "Кнопки и действия геймпада и пульта"));
+         return l;
+@@ -1515,3 +2279,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             for (String k : new ArrayList<String>(prefs.getAll().keySet())) {
+-                if (k.startsWith("act#") || k.startsWith("cx#") || k.startsWith("slot_") || k.startsWith("pre#")) ed.remove(k);
++                if (k.startsWith("act#") || k.startsWith("cx#") || k.startsWith("slot_") || k.startsWith("pre#") || k.equals("extra_sigs")) ed.remove(k);
+             }
+@@ -1523,2 +2287,9 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             toast(grabOn() ? "Захват пульта включается, состояние в журнале" : "Захват пульта выключен");
++        } else if ("axes_service".equals(key) || "linux_bridge".equals(key)) {
++            applyChannels();
++        } else if ("grant_notifications".equals(key)) {
++            try {
++                Context c = ctx;
++                if (c != null) c.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
++            } catch (Throwable t) { toast("Не удалось открыть настройки"); }
+         } else if ("restart".equals(key)) {
+@@ -1538,3 +2309,3 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         if (bound.isEmpty()) { migrate(); loadBindings(); }
+-        return new RemoteView(context);
++        return new HubView(context);
+     }
+@@ -1553,29 +2324,129 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+ 
+-    /** Схема геймпада из модуля «Аудиоплеер»: его PadMapper рисует картинку и сам хранит назначения. */
+-    private View gamepadView(Context c) {
+-        try {
+-            Object ap = System.getProperties().get(PLAYER_LIVE_KEY);
+-            if (ap == null) return tv(c, "Включите модуль «Аудиоплеер», чтобы здесь появилась схема геймпада.", 14f, Color.LTGRAY);
+-            Object m = null;
++    private static final String LINUX_SCRIPT =
++            "#!/usr/bin/env bash\n"
++            + "# Кнопки геймпада и пульта из универсального приложения (BUTTON_A, LS_UP, REMOTE_...). Команды: ~/.config/gamepad-bridge/config\n"
++            + "#   BUTTON_A=notify-send A         короткое нажатие\n"
++            + "#   BUTTON_A:double=...            двойное;  BUTTON_A:long=... удержание\n"
++            + "# Запуск: bash ~/gamepad-bridge.sh &\n"
++            + "PORT=${GAMEPAD_BRIDGE_PORT:-8765}\n"
++            + "CONF=${GAMEPAD_BRIDGE_CONF:-$HOME/.config/gamepad-bridge/config}\n"
++            + "mkdir -p \"$(dirname \"$CONF\")\"; [ -f \"$CONF\" ] || printf '# BUTTON_A=echo A >> /tmp/pad.log\\n' > \"$CONF\"\n"
++            + "while true; do\n"
++            + "  if exec 3<>\"/dev/tcp/127.0.0.1/$PORT\" 2>/dev/null; then\n"
++            + "    while IFS= read -r -u 3 line; do\n"
++            + "      line=${line%$'\\r'}\n"
++            + "      name=${line% *}; kind=${line#* }\n"
++            + "      key=$name; [ \"$kind\" = press ] || key=$name:$kind\n"
++            + "      while IFS='=' read -r k v; do\n"
++            + "        if [ \"$k\" = \"$key\" ] && [ -n \"$v\" ]; then bash -c \"$v\" >/dev/null 2>&1 & break; fi\n"
++            + "      done < \"$CONF\"\n"
++            + "    done\n"
++            + "    exec 3<&-\n"
++            + "  fi\n"
++            + "  sleep 2\n"
++            + "done\n";
++
++    // ------------------------------------------------------------------ экран настроек: одна схема для геймпада и пульта
++
++    private final Map<String, Drawable> appIcons = new HashMap<String, Drawable>();
++
++    private Drawable appIcon(String fn) {
++        if (fn == null || !fn.startsWith("app:") || ctx == null) return null;
++        Drawable d = appIcons.get(fn);
++        if (d == null) {
+             try {
+-                Field f = ap.getClass().getDeclaredField("mapper");
+-                f.setAccessible(true);
+-                m = f.get(ap);
++                d = ctx.getPackageManager().getApplicationIcon(fn.substring(4));
++                appIcons.put(fn, d);
+             } catch (Throwable ignored) { }
+-            if (m == null) {
+-                Method mm = ap.getClass().getDeclaredMethod("mapper", Context.class);
+-                mm.setAccessible(true);
+-                m = mm.invoke(ap, c);
++        }
++        return d;
++    }
++
++    private List<String> padExtras() {
++        List<String> res = new ArrayList<String>();
++        String csv = prefs.getString("extra_sigs", "");
++        if (csv == null) return res;
++        for (String s : csv.split(",")) if (s.length() > 0 && !res.contains(s)) res.add(s);
++        return res;
++    }
++
++    private void addPadExtra(String name) {
++        List<String> ex = padExtras();
++        if (ex.contains(name) || ex.size() >= 18) return;
++        StringBuilder sb = new StringBuilder();
++        for (String s : ex) sb.append(s).append(',');
++        sb.append(name);
++        prefs.edit().putString("extra_sigs", sb.toString()).apply();
++    }
++
++    private static String shortName(String n) {
++        String s = n.replace("BTN_", "").replace("KEY_", "").replace("TRIGGER_HAPPY", "TH");
++        return s.length() > 6 ? s.substring(0, 6) : s;
++    }
++
++    /** Кнопка на схеме: sig (null — кнопка пульта ещё не привязана), id слота пульта, подпись, центр, радиус, цвет. */
++    private static final class Sl {
++        String sig, id, glyph;
++        float x, y, r;
++        int color;
++    }
++
++    private List<Sl> slotsOf(int tab) {
++        List<Sl> res = new ArrayList<Sl>();
++        if (tab == 0) {
++            for (Object[] s : PAD_SLOTS) {
++                Sl o = new Sl();
++                o.sig = "G|" + s[0];
++                o.glyph = (String) s[1];
++                o.x = ((Integer) s[2]).intValue();
++                o.y = ((Integer) s[3]).intValue();
++                o.r = ((Integer) s[4]).intValue();
++                o.color = ((Integer) s[5]).intValue();
++                res.add(o);
++            }
++            List<String> ex = padExtras();
++            for (int i = 0; i < ex.size(); i++) {
++                Sl o = new Sl();
++                o.sig = "G|" + ex.get(i);
++                o.glyph = shortName(ex.get(i));
++                o.x = 110 + (i % 6) * 156;
++                o.y = 1340 + (i / 6) * 150;
++                o.r = 56;
++                res.add(o);
++            }
++        } else {
++            for (Object[] s : SLOTS) {
++                Sl o = new Sl();
++                o.id = (String) s[0];
++                o.sig = slotSig(o.id);
++                o.glyph = (String) s[1];
++                o.x = ((Integer) s[2]).intValue();
++                o.y = ((Integer) s[3]).intValue();
++                o.r = ((Integer) s[4]).intValue();
++                res.add(o);
+             }
+-            return ((PadMapper) m).createView(c, "");
+-        } catch (Throwable t) {
+-            return tv(c, "Схема геймпада недоступна: " + t, 14f, Color.LTGRAY);
+         }
++        return res;
++    }
++
++    private int fieldHeight(int tab) {
++        if (tab != 0) return 1500;
++        int n = padExtras().size();
++        return n == 0 ? 1250 : 1290 + ((n + 5) / 6) * 150;
++    }
++
++    private static String lbl(String fn) {
++        String l = fnLabel(fn);
++        return l != null ? l : String.valueOf(fn);
+     }
+ 
+-    private final class RemoteView extends LinearLayout {
+-        private final Diagram dia;
+-        private final LinearLayout panel;
+-        private final TextView status;
+-        private String pending;                 // нажатая кнопка, которую ещё не поставили на схему
++    private interface AppsCb { void done(List<Object[]> apps); }
++
++    private final class HubView extends LinearLayout {
++        private int tab;                        // 0 геймпад, 1 пульт
++        private int prof;                       // редактируемый профиль геймпада
++        private final Scheme scheme;
++        private final LinearLayout panel, profBox;
++        private final TextView status, linuxTv, tabPad, tabRemote;
++        private String pending;                 // нажатая кнопка пульта, которую ещё не поставили на схему
+         private String current;                 // кнопка, чьи действия открыты
+@@ -1583,9 +2454,27 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+         private final Runnable onPress = new Runnable() { @Override public void run() { pressed(); } };
++        private final Runnable onDiag = new Runnable() { @Override public void run() { refreshDiag(); } };
++        private final List<TextView> diagRows = new ArrayList<TextView>();
++        private final String[] diagNames = {"▲ вверх", "◀ влево", "▶ вправо", "▼ вниз", "♥ сердечко", "📷 камера", "🎮 геймпад (любая кнопка)"};
+ 
+-        RemoteView(Context c) {
++        HubView(Context c) {
+             super(c);
+             setOrientation(VERTICAL);
+-            status = tv(c, "Нажмите кнопку на пульте.", 14f, Color.LTGRAY);
++            status = tv(c, "", 14f, Color.LTGRAY);
+             status.setPadding(dp(c, 16), dp(c, 8), dp(c, 16), dp(c, 8));
+-            dia = new Diagram(c);
++            addView(status);
++
++            LinearLayout tabs = new LinearLayout(c);
++            tabs.setOrientation(HORIZONTAL);
++            tabPad = tabView(c, "🎮 Геймпад", 0);
++            tabRemote = tabView(c, "🎛 Пульт", 1);
++            tabs.addView(tabPad, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++            tabs.addView(tabRemote, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++            addView(tabs, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++
++            profBox = new LinearLayout(c);
++            profBox.setOrientation(VERTICAL);
++            addView(profBox, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++
++            scheme = new Scheme(c);
++            addView(scheme, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+             panel = new LinearLayout(c);
+@@ -1593,10 +2482,39 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             panel.setBackgroundColor(Color.rgb(26, 26, 26));
+-            addView(status);
+-            addView(dia, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+             addView(panel, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++
++            TextView lh = tv(c, "🐧 Мост в Linux", 18f, Color.WHITE);
++            lh.setPadding(dp(c, 16), dp(c, 24), dp(c, 16), dp(c, 4));
++            addView(lh);
++            linuxTv = tv(c, "", 13f, Color.LTGRAY);
++            linuxTv.setPadding(dp(c, 16), 0, dp(c, 16), dp(c, 8));
++            addView(linuxTv);
++            addView(diagButton(c, "📋 Скопировать скрипт для Linux (его запускают в Linux)", new OnClickListener() {
++                @Override public void onClick(View v) {
++                    try {
++                        ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
++                        cm.setPrimaryClip(ClipData.newPlainText("joysticks-bridge.sh", LINUX_SCRIPT));
++                        Toast.makeText(getContext(), "Скрипт скопирован", Toast.LENGTH_SHORT).show();
++                    } catch (Throwable t) { Toast.makeText(getContext(), "Не удалось скопировать", Toast.LENGTH_SHORT).show(); }
++                }
++            }), new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+             addView(diagView(c));
+-            TextView h = tv(c, "🎮 Геймпад (схема из плеера)", 18f, Color.WHITE);
+-            h.setPadding(dp(c, 16), dp(c, 24), dp(c, 16), dp(c, 8));
+-            addView(h);
+-            addView(gamepadView(c));
++            applyTab();
++        }
++
++        private TextView tabView(Context c, String text, final int n) {
++            TextView t = tv(c, text, 17f, Color.WHITE);
++            t.setGravity(Gravity.CENTER);
++            t.setPadding(dp(c, 8), dp(c, 14), dp(c, 8), dp(c, 14));
++            t.setOnClickListener(new OnClickListener() {
++                @Override public void onClick(View v) { tab = n; current = null; pending = null; panel.removeAllViews(); applyTab(); refreshStatus(); }
++            });
++            return t;
++        }
++
++        private void applyTab() {
++            tabPad.setBackgroundColor(tab == 0 ? Color.rgb(70, 70, 70) : Color.rgb(30, 30, 30));
++            tabRemote.setBackgroundColor(tab == 1 ? Color.rgb(70, 70, 70) : Color.rgb(30, 30, 30));
++            rebuildProf();
++            scheme.requestLayout();
++            scheme.invalidate();
+         }
+@@ -1620,4 +2538,8 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             if (grabOn()) sb.append("\nЗахват пульта: ").append(grabState);
+-            if (pending != null) sb.append("\nНажата: ").append(describe(pending)).append(". Коснитесь на схеме, какая это кнопка.");
+-            else if (current == null) sb.append("\nНажмите кнопку на пульте, и откроются её действия.");
++            SharedPreferences p = prefs;
++            int cp = curProfile();
++            int manual = p == null ? 0 : p.getInt("manual_profile", 0);
++            sb.append("\nПрофиль геймпада сейчас: ").append(profName(cp)).append(manual != 0 ? " (выбран вручную)" : " (автоматически)");
++            if (tab == 1 && pending != null) sb.append("\nНажата: ").append(describe(pending)).append(". Коснитесь на схеме, какая это кнопка.");
++            else if (current == null) sb.append(tab == 0 ? "\nНажмите кнопку на геймпаде или на схеме, и откроются её действия." : "\nНажмите кнопку на пульте, и откроются её действия.");
+             sb.append("\nДействия при открытом экране не выполняются.");
+@@ -1629,4 +2551,6 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             status.setText(sb.toString());
++            linuxTv.setText(linuxStatus());
+         }
+ 
++        /** Нажата физическая кнопка: открывается её редактор, вкладка переключается сама. */
+         private void pressed() {
+@@ -1634,18 +2558,53 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+             if (sig == null) return;
+-            if (slotOf(sig) != null || hasAnyAct(sig)) { pending = null; edit(sig); }
+-            else { pending = sig; current = null; panel.removeAllViews(); otherRow(sig); }
++            if (sig.startsWith("G|")) {
++                if (tab != 0) { tab = 0; applyTab(); }
++                String n = sig.substring(2);
++                if (!inPadSlots(n)) addPadExtra(n);
++                pending = null;
++                edit(sig);
++            } else {
++                if (tab != 1) { tab = 1; applyTab(); }
++                if (slotOf(sig) != null || hasAnyAct(sig)) { pending = null; edit(sig); }
++                else { pending = sig; current = null; panel.removeAllViews(); otherRow(sig); }
++            }
+             refreshStatus();
+-            dia.invalidate();
++            scheme.requestLayout();
++            scheme.invalidate();
+         }
+ 
+-        private final Runnable onDiag = new Runnable() { @Override public void run() { refreshDiag(); } };
+-        private final List<TextView> diagRows = new ArrayList<TextView>();
+-        private final String[] diagNames = {"▲ вверх", "◀ влево", "▶ вправо", "▼ вниз", "♥ сердечко", "📷 камера", "🎮 геймпад (любая кнопка)"};
+-
+-        private void refreshDiag() {
+-            for (int i = 0; i < diagRows.size(); i++) {
+-                Integer n;
+-                synchronized (lock) { n = capCount.get(diagNames[i]); }
+-                String mark = diagNames[i].equals(capLabel) ? "⏺ нажмите сейчас…" : (n == null ? "" : "событий: " + n);
+-                diagRows.get(i).setText(diagNames[i] + (mark.length() > 0 ? "  —  " + mark : ""));
++        // ---- профили геймпада
++
++        private void rebuildProf() {
++            profBox.removeAllViews();
++            if (tab != 0) { profBox.setVisibility(GONE); return; }
++            profBox.setVisibility(VISIBLE);
++            final Context c = getContext();
++            LinearLayout r = new LinearLayout(c);
++            r.setOrientation(HORIZONTAL);
++            for (int n = 0; n < PROFILES; n++) {
++                final int pn = n;
++                TextView t = tv(c, n == 0 ? "Основной" : "Профиль " + n, 15f, Color.WHITE);
++                t.setGravity(Gravity.CENTER);
++                t.setPadding(dp(c, 4), dp(c, 12), dp(c, 4), dp(c, 12));
++                t.setBackgroundColor(n == prof ? Color.rgb(70, 70, 70) : Color.rgb(30, 30, 30));
++                t.setOnClickListener(new OnClickListener() {
++                    @Override public void onClick(View v) { prof = pn; current = null; panel.removeAllViews(); rebuildProf(); scheme.invalidate(); refreshStatus(); }
++                });
++                r.addView(t, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++            }
++            profBox.addView(r, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++            boolean ic = prefs.getBoolean("intercept_" + prof, true);
++            rowIn(profBox, ic ? "🛡" : "○", "Перехват кнопок службой: " + (ic ? "включён" : "выключен"), new OnClickListener() {
++                @Override public void onClick(View v) {
++                    prefs.edit().putBoolean("intercept_" + prof, !prefs.getBoolean("intercept_" + prof, true)).apply();
++                    rebuildProf();
++                }
++            });
++            if (prof >= 1) {
++                String csv = profileApps(prefs, prof);
++                int cnt = 0;
++                for (String s : csv.split("[,; \\n]+")) if (s.length() > 0) cnt++;
++                rowIn(profBox, "📱", "Приложения профиля: " + (cnt == 0 ? "не выбраны" : String.valueOf(cnt)), new OnClickListener() {
++                    @Override public void onClick(View v) { showProfileApps(prof); }
++                });
+             }
+@@ -1653,2 +2612,4 @@ public class BtRemoteModule implements IPlugin, ISettingsProvider, ISettingsView
+ 
++        // ---- общие строки
++
+         private TextView diagButton(final Context c, String text, OnClickListener click) {
