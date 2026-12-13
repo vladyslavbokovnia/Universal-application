@@ -2300,7 +2300,39 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         }
     }
 
-    @Override public Bitmap createIcon(int sizePx) { return null; }
+    /** Значок модуля: контур геймпада (крестовина слева, две кнопки справа). */
+    @Override public Bitmap createIcon(int sizePx) {
+        Bitmap b = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float s = sizePx / 96f;
+        c.translate(0, -6 * s);
+        p.setColor(Color.WHITE);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(4f * s);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        Path body = new Path();                                   // корпус с двумя рукоятками
+        body.moveTo(28 * s, 28 * s);
+        body.lineTo(68 * s, 28 * s);
+        body.cubicTo(80 * s, 28 * s, 88 * s, 38 * s, 90 * s, 52 * s);
+        body.lineTo(92 * s, 66 * s);
+        body.cubicTo(93 * s, 74 * s, 88 * s, 80 * s, 80 * s, 80 * s);
+        body.cubicTo(72 * s, 80 * s, 68 * s, 72 * s, 64 * s, 66 * s);
+        body.lineTo(32 * s, 66 * s);
+        body.cubicTo(28 * s, 72 * s, 24 * s, 80 * s, 16 * s, 80 * s);
+        body.cubicTo(8 * s, 80 * s, 3 * s, 74 * s, 4 * s, 66 * s);
+        body.lineTo(6 * s, 52 * s);
+        body.cubicTo(8 * s, 38 * s, 16 * s, 28 * s, 28 * s, 28 * s);
+        body.close();
+        c.drawPath(body, p);
+        c.drawLine(18 * s, 46 * s, 34 * s, 46 * s, p);            // крестовина
+        c.drawLine(26 * s, 38 * s, 26 * s, 54 * s, p);
+        p.setStyle(Paint.Style.FILL);                             // кнопки
+        c.drawCircle(66 * s, 42 * s, 4 * s, p);
+        c.drawCircle(76 * s, 52 * s, 4 * s, p);
+        return b;
+    }
 
     @Override
     public View createSettingsView(Context context, String key) {
