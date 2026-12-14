@@ -1,0 +1,583 @@
+diff --git a/modules/LinuxModule.java b/modules/LinuxModule.java
+--- a/modules/LinuxModule.java
++++ b/modules/LinuxModule.java
+@@ -3,6 +3,23 @@
+ import android.content.ClipData;
+ import android.content.ClipboardManager;
+ import android.content.Context;
++import android.app.PendingIntent;
++import android.content.BroadcastReceiver;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.hardware.usb.UsbConstants;
++import android.hardware.usb.UsbDevice;
++import android.hardware.usb.UsbDeviceConnection;
++import android.hardware.usb.UsbInterface;
++import android.hardware.usb.UsbManager;
++import android.net.LocalServerSocket;
++import android.net.LocalSocket;
++import android.net.LocalSocketAddress;
++import android.os.Build;
++import android.os.ParcelFileDescriptor;
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
+ import android.graphics.Bitmap;
+ import android.graphics.Color;
+ import android.graphics.Typeface;
+@@ -91,5 +108,5 @@
+     @Override public String getName() { return "Linux"; }
+-    @Override public int getVersion() { return 7; }
++    @Override public int getVersion() { return 8; }
+     @Override public String getDescription() {
+-        return "Debian под PRoot без root: терминал с озвучкой и команды Linux для других модулей";
++        return "Debian под PRoot без root: терминал с озвучкой, команды Linux для других модулей и мост USB (джойстики, MediaTek)";
+     }
+@@ -100,4 +117,5 @@
+         ctx = context;
+         main = new Handler(Looper.getMainLooper());
+         initTts(context);
++        usbInit(context);
+     }
+@@ -106,3 +124,4 @@
+     public void stop() {
++        usbStopServer();
+         ctx = null;
+         termView = null;
+@@ -120,5 +139,7 @@
+     public Object execute(Map<String, ?> data) {
+         Context c = ctx;
+         if (c == null || data == null) return null;
++        Object usb = data.get("usb");
++        if (usb instanceof String) return usbExecute(c, (String) usb);
+         Object cmd = data.get("command");
+         if (!(cmd instanceof String)) return null;
+@@ -140,4 +161,5 @@
+             sb.append(LinuxBridge.status(c)).append('\n');
+             sb.append("Сеанс терминала: ").append(sessAlive ? "работает" : "не запущен").append('\n');
++            sb.append("USB-мост: ").append(usbRun ? "слушает" : "выключен").append(", ").append(usbStatus).append('\n');
+         }
+         String t = lastLog;
+@@ -162,3 +184,9 @@
+     @Override
+     public List<SettingItem> getSettingsSchema() {
++        List<SettingItem> l = linuxSchema();
++        usbSchema(l);
++        return l;
++    }
++
++    private List<SettingItem> linuxSchema() {
+         List<SettingItem> l = new ArrayList<SettingItem>();
+@@ -186,4 +214,8 @@
+     public void onSettingChanged(final String key) {
+         final Context c = ctx;
+         if (c == null) return;
++        if (key != null && key.startsWith("usb_")) {
++            usbSetting(c, key);
++            return;
++        }
+         if ("status".equals(key)) {
+@@ -590,4 +622,503 @@
+     }
+ 
++    // ---------------------------------------------------------------- USB-мост (бывший модуль «Usb», теперь часть Linux)
++
++    /*
++     * Мост USB-устройства в Linux (PRoot) без root, устроен как UsbBridge.kt в форке omalauncher: хост открывает
++     * устройство через UsbManager (системный диалог разрешения) и отдаёт его файловый дескриптор гостю через
++     * SCM_RIGHTS по abstract-сокету (так делает termux-usb). Сокет слушает сам модуль, пока включён «USB-мост»;
++     * принимаются только процессы с тем же uid, то есть Debian внутри приложения. Гость: /usr/local/bin/usbfd
++     * (Python, только стандартная библиотека и ctypes): принимает дескриптор и отдаёт его libusb_wrap_sys_device.
++     * В отличие от прежней передачи через наследование дескриптора при fork()+exec(), здесь дескриптор приходит
++     * гостю новым, внутри его процесса, и от того, как PRoot ведёт себя при ptrace, не зависит.
++     * Для джойстиков: «usbfd hid СЕК» печатает HID-отчёты геймпада строками JSON. Не проверено на устройстве.
++     */
++    private static final String USB_SOCKET = "universal-usb-bridge";
++    private static final String USB_PERM = "im.manus.universalhost.usb.USB_PERMISSION";
++    private static final String USBFD =
++            "#!/usr/bin/env python3\n"
++            + "# usbfd: USB-устройство телефона в Linux. Дескриптор приходит от Android по сокету через SCM_RIGHTS.\n"
++            + "#   usbfd list               подключённые устройства (JSON)\n"
++            + "#   usbfd test [ID]          открыть устройство через libusb и показать vid:pid\n"
++            + "#   usbfd hid СЕК [ID]       читать отчёты HID-устройства строками JSON (СЕК 0: без ограничения)\n"
++            + "import array, ctypes, json, socket, sys, time\n"
++            + "\n"
++            + "NAME = 'universal-usb-bridge'\n"
++            + "NL = chr(10)\n"
++            + "vp = ctypes.c_void_p\n"
++            + "\n"
++            + "\n"
++            + "def ask(line):\n"
++            + "    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
++            + "    s.settimeout(90)\n"
++            + "    try:\n"
++            + "        s.connect(bytes([0]) + NAME.encode())\n"
++            + "    except OSError as e:\n"
++            + "        sys.exit('нет связи с мостом: ' + str(e) + NL + 'включён ли «USB-мост» в настройках модуля Linux и работает ли приложение?')\n"
++            + "    s.sendall((line + NL).encode())\n"
++            + "    fds = array.array('i')\n"
++            + "    data, anc, flags, addr = s.recvmsg(65536, socket.CMSG_LEN(fds.itemsize))\n"
++            + "    for level, kind, payload in anc:\n"
++            + "        if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:\n"
++            + "            n = len(payload) - (len(payload) % fds.itemsize)\n"
++            + "            fds.frombytes(payload[:n])\n"
++            + "    while data[:1] == b'J' and not data.endswith(NL.encode()):\n"
++            + "        more = s.recv(65536)\n"
++            + "        if not more:\n"
++            + "            break\n"
++            + "        data += more\n"
++            + "    s.close()\n"
++            + "    return data, (fds[0] if len(fds) else -1)\n"
++            + "\n"
++            + "\n"
++            + "def devices():\n"
++            + "    data, fd = ask('list')\n"
++            + "    if data[:1] != b'J':\n"
++            + "        sys.exit(data[1:].decode(errors='replace').strip() or 'мост не ответил')\n"
++            + "    return json.loads(data[1:].decode())\n"
++            + "\n"
++            + "\n"
++            + "def pick(arg, pad):\n"
++            + "    if arg is not None:\n"
++            + "        return int(arg)\n"
++            + "    devs = devices()\n"
++            + "    if pad:\n"
++            + "        devs = [d for d in devs if d.get('pad')]\n"
++            + "    if not devs:\n"
++            + "        sys.exit('подходящих USB-устройств не видно (OTG-кабель, устройство, разрешение)')\n"
++            + "    return devs[0]['deviceId']\n"
++            + "\n"
++            + "\n"
++            + "def open_fd(dev):\n"
++            + "    data, fd = ask('open ' + str(dev))\n"
++            + "    if fd < 0:\n"
++            + "        sys.exit(data[1:].decode(errors='replace').strip() or 'дескриптор не пришёл')\n"
++            + "    return fd\n"
++            + "\n"
++            + "\n"
++            + "def usb(fd):\n"
++            + "    lib = ctypes.CDLL('libusb-1.0.so.0')\n"
++            + "    lib.libusb_get_device.restype = vp\n"
++            + "    lib.libusb_get_device.argtypes = [vp]\n"
++            + "    lib.libusb_get_device_descriptor.argtypes = [vp, vp]\n"
++            + "    lib.libusb_control_transfer.argtypes = [vp, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint16, vp, ctypes.c_uint16, ctypes.c_uint]\n"
++            + "    lib.libusb_interrupt_transfer.argtypes = [vp, ctypes.c_ubyte, vp, ctypes.c_int, vp, ctypes.c_uint]\n"
++            + "    if hasattr(lib, 'libusb_set_option'):\n"
++            + "        lib.libusb_set_option(None, 2)      # без перебора устройств: на Android sysfs закрыт\n"
++            + "    ctx = vp()\n"
++            + "    if lib.libusb_init(ctypes.byref(ctx)) != 0:\n"
++            + "        sys.exit('libusb_init не удался')\n"
++            + "    if not hasattr(lib, 'libusb_wrap_sys_device'):\n"
++            + "        sys.exit('libusb старше 1.0.23: нет libusb_wrap_sys_device')\n"
++            + "    lib.libusb_wrap_sys_device.argtypes = [vp, ctypes.c_ssize_t, vp]\n"
++            + "    h = vp()\n"
++            + "    r = lib.libusb_wrap_sys_device(ctx, fd, ctypes.byref(h))\n"
++            + "    if r != 0:\n"
++            + "        sys.exit('libusb_wrap_sys_device: код %d (дескриптор %d не принят)' % (r, fd))\n"
++            + "    return lib, ctx, h\n"
++            + "\n"
++            + "\n"
++            + "def ids(lib, h):\n"
++            + "    d = (ctypes.c_ubyte * 18)()\n"
++            + "    lib.libusb_get_device_descriptor(lib.libusb_get_device(h), d)\n"
++            + "    return d[8] | (d[9] << 8), d[10] | (d[11] << 8)\n"
++            + "\n"
++            + "\n"
++            + "def endpoint(lib, h):\n"
++            + "    buf = (ctypes.c_ubyte * 512)()\n"
++            + "    n = lib.libusb_control_transfer(h, 0x80, 6, 0x0200, 0, buf, 512, 2000)\n"
++            + "    if n < 9:\n"
++            + "        sys.exit('конфигурация не прочитана: код %d' % n)\n"
++            + "    data = bytes(buf[:n])\n"
++            + "    i = 0\n"
++            + "    cur = None\n"
++            + "    found = None\n"
++            + "    while i + 2 <= n and data[i] > 0:\n"
++            + "        ln, typ = data[i], data[i + 1]\n"
++            + "        if typ == 4:\n"
++            + "            cur = (data[i + 2], data[i + 5])\n"
++            + "        elif typ == 5 and cur is not None and found is None:\n"
++            + "            addr, attr = data[i + 2], data[i + 3]\n"
++            + "            if (addr & 0x80) and (attr & 3) == 3 and cur[1] in (3, 255):\n"
++            + "                found = (cur[0], addr, data[i + 4] | (data[i + 5] << 8))\n"
++            + "        i += ln\n"
++            + "    return found\n"
++            + "\n"
++            + "\n"
++            + "def cmd_list(args):\n"
++            + "    print(json.dumps(devices(), ensure_ascii=False))\n"
++            + "\n"
++            + "\n"
++            + "def cmd_test(args):\n"
++            + "    dev = pick(args[0] if args else None, False)\n"
++            + "    fd = open_fd(dev)\n"
++            + "    lib, ctx, h = usb(fd)\n"
++            + "    vid, pid = ids(lib, h)\n"
++            + "    print('OK id=%d fd=%d vid=%04x pid=%04x' % (dev, fd, vid, pid))\n"
++            + "    lib.libusb_close(h)\n"
++            + "    lib.libusb_exit(ctx)\n"
++            + "\n"
++            + "\n"
++            + "def cmd_hid(args):\n"
++            + "    if not args:\n"
++            + "        sys.exit('usbfd hid СЕК [ID]')\n"
++            + "    secs = float(args[0])\n"
++            + "    dev = pick(args[1] if len(args) > 1 else None, True)\n"
++            + "    fd = open_fd(dev)\n"
++            + "    lib, ctx, h = usb(fd)\n"
++            + "    vid, pid = ids(lib, h)\n"
++            + "    ep = endpoint(lib, h)\n"
++            + "    if ep is None:\n"
++            + "        sys.exit('у %04x:%04x нет конечной точки прерываний IN (HID)' % (vid, pid))\n"
++            + "    num, addr, size = ep\n"
++            + "    lib.libusb_set_auto_detach_kernel_driver(h, 1)\n"
++            + "    r = lib.libusb_claim_interface(h, num)\n"
++            + "    if r != 0:\n"
++            + "        sys.exit('libusb_claim_interface: код %d' % r)\n"
++            + "    print(json.dumps({'device': '%04x:%04x' % (vid, pid), 'interface': num, 'endpoint': addr, 'size': size}), flush=True)\n"
++            + "    buf = (ctypes.c_ubyte * max(size, 64))()\n"
++            + "    got = ctypes.c_int(0)\n"
++            + "    end = time.time() + secs if secs > 0 else None\n"
++            + "    count = 0\n"
++            + "    while end is None or time.time() < end:\n"
++            + "        r = lib.libusb_interrupt_transfer(h, addr, buf, len(buf), ctypes.byref(got), 500)\n"
++            + "        if r == 0:\n"
++            + "            count += 1\n"
++            + "            print(json.dumps({'t': round(time.time(), 3), 'report': bytes(buf[:got.value]).hex()}), flush=True)\n"
++            + "        elif r != -7:\n"
++            + "            sys.exit('чтение оборвано: код %d' % r)\n"
++            + "    print('OK отчётов: %d' % count, flush=True)\n"
++            + "    lib.libusb_release_interface(h, num)\n"
++            + "    lib.libusb_close(h)\n"
++            + "    lib.libusb_exit(ctx)\n"
++            + "\n"
++            + "\n"
++            + "CMDS = {'list': cmd_list, 'test': cmd_test, 'hid': cmd_hid}\n"
++            + "if len(sys.argv) < 2 or sys.argv[1] not in CMDS:\n"
++            + "    sys.exit('usbfd list | test [ID] | hid СЕК [ID]')\n"
++            + "CMDS[sys.argv[1]](sys.argv[2:])\n";
++
++    private volatile LocalServerSocket usbServer;
++    private volatile boolean usbRun;
++    private volatile String usbStatus = "ещё не пробовали";
++
++    private void usbInit(Context c) {
++        if (c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("usb_server", true)) usbStartServer(c);
++    }
++
++    private void usbSchema(List<SettingItem> l) {
++        l.add(SettingItem.section("🔌 USB → Linux"));
++        l.add(SettingItem.toggle("usb_server", "🔌 USB-мост", "Модуль слушает сокет, и Debian получает USB-устройства через usbfd (джойстики, MediaTek)", true));
++        l.add(SettingItem.action("usb_list", "📋 USB-устройства", "Что подключено по OTG; 🎮 — геймпад или другое HID-устройство"));
++        l.add(SettingItem.action("usb_install", "🧩 Поставить помощник usbfd", "Python и libusb в Debian через apt, скрипт /usr/local/bin/usbfd"));
++        l.add(SettingItem.action("usb_test", "🔌 Проверить передачу", "Первое устройство: разрешение Android, дескриптор в Debian, чтение vid:pid через libusb"));
++        l.add(SettingItem.action("usb_pad", "🎮 Проверить геймпад", "Передаёт первый геймпад в Debian и три секунды читает его HID-отчёты"));
++        l.add(SettingItem.action("usb_status", "🩺 Результат последней проверки", ""));
++    }
++
++    private void usbSay(String text, String speech) {
++        usbStatus = text;
++        toast(text);
++        say(speech, true);
++    }
++
++    private void usbSetting(final Context c, final String key) {
++        if ("usb_server".equals(key)) {
++            // переключатель хост сохраняет сам: читаем его чуть позже
++            if (main != null) {
++                main.postDelayed(new Runnable() {
++                    @Override public void run() {
++                        Context cc = ctx;
++                        if (cc == null) return;
++                        if (cc.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("usb_server", true)) usbStartServer(cc);
++                        else usbStopServer();
++                    }
++                }, 400);
++            }
++            return;
++        }
++        if ("usb_status".equals(key)) {
++            toast(usbStatus);
++            say(usbStatus.length() > 200 ? "Результат на экране" : usbStatus, true);
++            return;
++        }
++        if ("usb_list".equals(key)) {
++            UsbManager um = (UsbManager) c.getSystemService(Context.USB_SERVICE);
++            String t = um == null ? "нет UsbManager на этом устройстве" : usbText(um);
++            usbSay(t, t.length() > 200 ? "Список на экране" : t);
++            return;
++        }
++        if (busy) {
++            toast("⏳ Уже выполняется другая операция");
++            return;
++        }
++        busy = true;
++        new Thread(new Runnable() {
++            @Override public void run() {
++                try {
++                    usbWork(c, key);
++                } finally {
++                    busy = false;
++                }
++            }
++        }, "UsbWork").start();
++    }
++
++    private void usbWork(Context c, String key) {
++        try {
++            if ("usb_install".equals(key)) {
++                run(c, PYTHON_SCRIPT + "python3 --version\n", 1800000L);
++                usbWriteHelper(c);
++                usbSay("Помощник usbfd записан в /usr/local/bin/usbfd", "Помощник записан");
++                return;
++            }
++            usbWriteHelper(c);
++            if (!usbRun) {
++                usbSay("USB-мост выключен: включите его в настройках модуля", "Мост выключен");
++                return;
++            }
++            String args = "usb_pad".equals(key) ? "hid 3" : "test";
++            String cmd = "command -v python3 >/dev/null || { echo 'NO_PYTHON: сначала «Поставить помощник usbfd»'; exit 3; }\n"
++                    + "python3 /usr/local/bin/usbfd " + args + "\n";
++            LinuxBridge.Result r = LinuxBridge.exec(c, cmd, 150000L);
++            String out = r.out.trim();
++            log("код " + r.code + "\n" + out);
++            String tail = out.length() > 600 ? out.substring(out.length() - 600) : out;
++            usbSay((r.timedOut ? "время вышло: " : (r.code == 0 ? "" : "код " + r.code + ": ")) + tail,
++                    r.code == 0 && !r.timedOut ? "Готово" : "Ошибка");
++        } catch (IOException e) {
++            usbSay("Ошибка: " + e.getMessage(), "Ошибка");
++        } catch (Throwable e) {
++            usbSay("Сбой: " + e, "Сбой");
++        }
++    }
++
++    private void usbWriteHelper(Context c) throws IOException {
++        File f = new File(LinuxBridge.root(c), "usr/local/bin/usbfd");
++        f.getParentFile().mkdirs();
++        FileOutputStream o = new FileOutputStream(f);
++        try {
++            o.write(USBFD.getBytes("UTF-8"));
++        } finally {
++            o.close();
++        }
++        f.setExecutable(true, false);
++    }
++
++    /** execute({"usb": "list"}) — JSON-список устройств для других модулей (например, «Джойстики»). */
++    private Object usbExecute(Context c, String op) {
++        UsbManager um = (UsbManager) c.getSystemService(Context.USB_SERVICE);
++        if (um == null) return "Ошибка: нет UsbManager";
++        if ("list".equals(op)) return usbJson(um);
++        return "Ошибка: неизвестная команда usb: " + op;
++    }
++
++    private static boolean usbIsPad(UsbDevice d) {
++        for (int i = 0; i < d.getInterfaceCount(); i++) {
++            UsbInterface f = d.getInterface(i);
++            int cl = f.getInterfaceClass();
++            int sub = f.getInterfaceSubclass();
++            if (cl == UsbConstants.USB_CLASS_HID && f.getInterfaceProtocol() == 0) return true;      // не клавиатура и не мышь
++            if (cl == 0xFF && (sub == 0x5D || sub == 0x47)) return true;                              // Xbox 360 и Xbox One
++        }
++        return false;
++    }
++
++    private static String usbLabel(UsbDevice d) {
++        String n = d.getProductName();
++        return (n != null ? n : "устройство") + String.format(Locale.US, " (%04x:%04x)", d.getVendorId(), d.getProductId());
++    }
++
++    private static String usbText(UsbManager um) {
++        if (um.getDeviceList().isEmpty()) return "USB-устройств не видно. Подключите OTG-кабель и устройство";
++        StringBuilder sb = new StringBuilder();
++        for (UsbDevice d : um.getDeviceList().values()) {
++            if (sb.length() > 0) sb.append('\n');
++            sb.append(usbIsPad(d) ? "🎮 " : "🔌 ").append(usbLabel(d)).append(" id=").append(d.getDeviceId());
++        }
++        return sb.toString();
++    }
++
++    private static String usbJson(UsbManager um) {
++        JSONArray a = new JSONArray();
++        for (UsbDevice d : um.getDeviceList().values()) {
++            try {
++                JSONObject o = new JSONObject();
++                o.put("deviceId", d.getDeviceId());
++                o.put("vendorId", String.format(Locale.US, "%04x", d.getVendorId()));
++                o.put("productId", String.format(Locale.US, "%04x", d.getProductId()));
++                o.put("name", d.getDeviceName());
++                o.put("product", d.getProductName() == null ? JSONObject.NULL : d.getProductName());
++                o.put("manufacturer", d.getManufacturerName() == null ? JSONObject.NULL : d.getManufacturerName());
++                o.put("pad", usbIsPad(d));
++                a.put(o);
++            } catch (JSONException ignored) { }
++        }
++        return a.toString();
++    }
++
++    /** Разрешение Android на устройство; блокирует поток до ответа пользователя (до минуты), не звать из главного потока. */
++    private boolean usbPermission(Context c, UsbManager um, UsbDevice dev) {
++        if (um.hasPermission(dev)) return true;
++        final boolean[] granted = new boolean[1];
++        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
++        BroadcastReceiver r = new BroadcastReceiver() {
++            @Override public void onReceive(Context cc, Intent i) {
++                if (!USB_PERM.equals(i.getAction())) return;
++                granted[0] = i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
++                latch.countDown();
++            }
++        };
++        IntentFilter f = new IntentFilter(USB_PERM);
++        if (Build.VERSION.SDK_INT >= 33) {
++            c.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED);
++        } else {
++            c.registerReceiver(r, f);
++        }
++        try {
++            int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
++            PendingIntent pi = PendingIntent.getBroadcast(c, 0, new Intent(USB_PERM).setPackage(c.getPackageName()), flags);
++            um.requestPermission(dev, pi);
++            try {
++                latch.await(60, java.util.concurrent.TimeUnit.SECONDS);
++            } catch (InterruptedException e) {
++                return false;
++            }
++            return granted[0];
++        } finally {
++            try {
++                c.unregisterReceiver(r);
++            } catch (Throwable ignored) { }
++        }
++    }
++
++    private synchronized void usbStartServer(final Context c) {
++        if (usbRun) return;
++        final LocalServerSocket ss;
++        try {
++            ss = new LocalServerSocket(USB_SOCKET);
++        } catch (IOException e) {
++            usbStatus = "сокет моста не открылся: " + e.getMessage();
++            return;
++        }
++        usbServer = ss;
++        usbRun = true;
++        Thread t = new Thread(new Runnable() {
++            @Override public void run() {
++                while (usbRun) {
++                    try {
++                        final LocalSocket client = ss.accept();
++                        if (!usbRun) {
++                            client.close();
++                            break;
++                        }
++                        new Thread(new Runnable() {
++                            @Override public void run() { usbClient(c, client); }
++                        }, "UsbClient").start();
++                    } catch (IOException e) {
++                        break;
++                    }
++                }
++            }
++        }, "UsbAccept");
++        t.setDaemon(true);
++        t.start();
++    }
++
++    private synchronized void usbStopServer() {
++        if (!usbRun) return;
++        usbRun = false;
++        LocalServerSocket ss = usbServer;
++        usbServer = null;
++        // accept() не прерывается закрытием сокета: будим его пустым подключением
++        try {
++            LocalSocket w = new LocalSocket();
++            w.connect(new LocalSocketAddress(USB_SOCKET));
++            w.close();
++        } catch (IOException ignored) { }
++        if (ss != null) {
++            try {
++                ss.close();
++            } catch (IOException ignored) { }
++        }
++    }
++
++    private static void usbReply(OutputStream o, String text) throws IOException {
++        o.write(text.getBytes("UTF-8"));
++        o.flush();
++    }
++
++    /** Один запрос гостя: «list» — JSON со списком (ответ «J…»), «open ID» — дескриптор устройства (ответ «K» и fd), ошибка — «E…». */
++    private void usbClient(Context c, LocalSocket client) {
++        try {
++            if (client.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
++            java.io.BufferedReader r = new java.io.BufferedReader(new InputStreamReader(client.getInputStream(), "UTF-8"));
++            String line = r.readLine();
++            if (line == null) return;
++            line = line.trim();
++            OutputStream o = client.getOutputStream();
++            UsbManager um = (UsbManager) c.getSystemService(Context.USB_SERVICE);
++            if (um == null) {
++                usbReply(o, "Eнет UsbManager на этом устройстве\n");
++            } else if ("list".equals(line)) {
++                usbReply(o, "J" + usbJson(um) + "\n");
++            } else if (line.startsWith("open ")) {
++                int id;
++                try {
++                    id = Integer.parseInt(line.substring(5).trim());
++                } catch (NumberFormatException e) {
++                    usbReply(o, "Eнужен числовой deviceId\n");
++                    return;
++                }
++                UsbDevice dev = null;
++                for (UsbDevice d : um.getDeviceList().values()) {
++                    if (d.getDeviceId() == id) dev = d;
++                }
++                if (dev == null) {
++                    usbReply(o, "Eнет такого устройства; список мог измениться, устройство отключили\n");
++                    return;
++                }
++                if (!usbPermission(c, um, dev)) {
++                    usbReply(o, "Eнет разрешения на " + usbLabel(dev) + " (приложение должно быть на экране, чтобы показать диалог)\n");
++                    return;
++                }
++                UsbDeviceConnection conn = um.openDevice(dev);
++                if (conn == null) {
++                    usbReply(o, "Eне удалось открыть " + usbLabel(dev) + "\n");
++                    return;
++                }
++                ParcelFileDescriptor mine = null;
++                try {
++                    // свой дубликат дескриптора: исходный остаётся за UsbDeviceConnection и закроется её close()
++                    ParcelFileDescriptor raw = ParcelFileDescriptor.adoptFd(conn.getFileDescriptor());
++                    try {
++                        mine = raw.dup();
++                    } finally {
++                        raw.detachFd();
++                    }
++                    client.setFileDescriptorsForSend(new java.io.FileDescriptor[] { mine.getFileDescriptor() });
++                    o.write('K');
++                    o.flush();
++                    usbStatus = "передано в Linux: " + usbLabel(dev);
++                } finally {
++                    if (mine != null) {
++                        try {
++                            mine.close();
++                        } catch (IOException ignored) { }
++                    }
++                    conn.close();
++                }
++            } else {
++                usbReply(o, "Eнеизвестная команда\n");
++            }
++        } catch (Throwable e) {
++            usbStatus = "ошибка моста: " + e;
++        } finally {
++            try {
++                client.close();
++            } catch (IOException ignored) { }
++        }
++    }
++
+     private void toast(final String text) {
+         final Context c = ctx;
