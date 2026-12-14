@@ -1,0 +1,31 @@
+diff --git a/app/src/main/kotlin/im/manus/universalhost/MainActivity.kt b/app/src/main/kotlin/im/manus/universalhost/MainActivity.kt
+index 77a5003..50ffce9 100644
+--- a/app/src/main/kotlin/im/manus/universalhost/MainActivity.kt
++++ b/app/src/main/kotlin/im/manus/universalhost/MainActivity.kt
+@@ -183,6 +183,18 @@ class MainActivity : Activity() {
+         return "Папка " + name + ". Модулей: " + c.members.size + ". " + state
+     }
+ 
++    /** Двойное нажатие: название модуля или папки (без состояния) копируется в буфер обмена. */
++    private fun copyCellName(c: ModuleLayout.Cell) {
++        val name = if (c.isFolder) layoutModel.folder(c.id)?.name.orEmpty() else c.id
++        if (name.isBlank()) return
++        try {
++            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
++            cm.setPrimaryClip(android.content.ClipData.newPlainText("Название", name))
++        } catch (t: Throwable) {
++            Toast.makeText(this, "Не удалось скопировать: $t", Toast.LENGTH_SHORT).show()
++        }
++    }
++
+     /** Модуль с главным окном (список, плеер) открывается им отдельной карточкой; остальные: экраном настроек. */
+     private fun openModule(target: String) {
+         val plugin = try { PluginRegistry.find(this, target) } catch (e: Throwable) { null }
+@@ -424,6 +436,7 @@ class MainActivity : Activity() {
+         override fun onDoubleTap(index: Int) {
+             val c = cells.getOrNull(index) ?: return
+             speak(cellLabel(c))
++            copyCellName(c)
+         }
+ 
+         override fun onLongPress(index: Int) {
