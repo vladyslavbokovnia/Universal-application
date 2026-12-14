@@ -105,21 +105,23 @@ class ModuleViewActivity : Activity() {
 
         val bar: View? = try { (plugin as? IMainBarProvider)?.createBottomBar(this) } catch (e: Throwable) { null }
         if (bar != null) {
-            // список на всё окно, под ним нижняя панель модуля; шестерёнка в её правом углу
-            val col = LinearLayout(this)
-            col.orientation = LinearLayout.VERTICAL
-            col.setBackgroundColor(Color.BLACK)
-            col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+            // список на всё окно, нижняя панель модуля лежит поверх него и прозрачна: ролики видны под ней, пока прокручиваются;
+            // шестерёнка в правом углу панели
+            val root = FrameLayout(this)
+            root.setBackgroundColor(Color.BLACK)
+            root.addView(body, FrameLayout.LayoutParams(-1, -1))
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
             row.gravity = Gravity.CENTER_VERTICAL
-            row.setBackgroundColor(Color.BLACK)
             row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
                 setMargins((4 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
             })
-            col.addView(row, LinearLayout.LayoutParams(-1, -2))
-            setContentView(col)
+            root.addView(row, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            // последний ряд списка можно прокрутить выше панели
+            (body as? android.view.ViewGroup)?.clipToPadding = false
+            body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, (72 * d).toInt())
+            setContentView(root)
         } else {
             // список на всё окно; шестерёнка не занимает полосу, а лежит в нижнем углу поверх списка
             val root = FrameLayout(this)

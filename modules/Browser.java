@@ -1567,10 +1567,17 @@ public class Browser implements IPlugin, ISettingsProvider {
                     wantPanel = false;
                     closeLayer(false);                  // открытая панель вкладок или меню не должны закрывать новую страницу
                     int pr = in.getIntExtra("profile", 0);
-                    if (pr == -2) pr = sp.getInt("last_profile", 0);      // -2: профиль, выбранный последним (ссылки из Аудиоплеера)
-                    else if (pr < 0) pr = cur != null ? cur.profile : 0;
-                    if (pr != 0 && !Profiles.supported()) pr = 0;      // -1: в профиле активной вкладки (так открывает ссылки Аудиоплеер)
-                    newTab(norm, pr, null, true);
+                    if (pr == -3) {                      // -3: сначала выбор профиля, потом страница открывается в выбранном (меню ссылки Аудиоплеера)
+                        final String fnorm = norm;
+                        chooseProfile("Открыть в профиле", new Pick() {
+                            @Override public void on(int idx) { newTab(fnorm, idx, null, true); }
+                        });
+                    } else {
+                        if (pr == -2) pr = sp.getInt("last_profile", 0);      // -2: профиль, выбранный последним
+                        else if (pr < 0) pr = cur != null ? cur.profile : 0;  // -1: в профиле активной вкладки
+                        if (pr != 0 && !Profiles.supported()) pr = 0;
+                        newTab(norm, pr, null, true);
+                    }
                 }
             } else if (sp.getBoolean("open_tabs_first", true)) {
                 wantPanel = true;
