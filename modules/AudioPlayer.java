@@ -69,16 +69,12 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import im.manus.universalhost.IKeyHandler;
 import im.manus.universalhost.Deps;
 import im.manus.universalhost.IMainBarProvider;
 import im.manus.universalhost.IMainViewProvider;
-import im.manus.universalhost.IMotionHandler;
 import im.manus.universalhost.IPlugin;
 import im.manus.universalhost.ISettingsProvider;
-import im.manus.universalhost.ISettingsViewProvider;
 import im.manus.universalhost.IShareHandler;
-import im.manus.universalhost.PadMapper;
 import im.manus.universalhost.PanelConfirm;
 import im.manus.universalhost.SettingItem;
 import im.manus.universalhost.YtAudioQueue;
@@ -112,8 +108,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * плейлист, из общего списка пропадает; вернуть его можно кнопкой «↩» в плейлисте. Следующий и предыдущий идут по
  * тому списку, с которого начали играть; кнопкой геймпада «Сменить список» можно перейти на следующий список.
  */
-public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewProvider, IMainViewProvider, IMainBarProvider, IKeyHandler,
-        IMotionHandler, IShareHandler {
+public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvider, IMainBarProvider, IShareHandler {
 
     /** Имя файла настроек, как его называет хост (ModuleStorage.prefsName): всё, кроме латиницы и цифр, он заменяет на «_». */
     private static final String PREFS = "module_" + "Аудиоплеер".replaceAll("[^A-Za-z0-9_.-]", "_");
@@ -126,7 +121,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
     private static final String A_NEXT = "im.manus.plugins.audioplayer.NEXT";
     private static final String A_PREV = "im.manus.plugins.audioplayer.PREV";
 
-    /** Геймпад: действия плеера — id, подпись (эмодзи в начале подписи рисуется значком на кнопке картинки). */
+    /** Действия плеера: id, подпись (кнопки панели плеера; эмодзи в начале подписи рисуется значком). */
     private static final String[][] ACTIONS = {
             {"play_pause", "⏯ Пауза / пуск"},
             {"prev", "⏮ Назад"},
@@ -150,7 +145,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
             {"speed_down", "🐢 Медленнее"},
             {"speed_reset", "1× Обычная скорость"},
             {"reverse", "🔃 Обратный порядок вкл/выкл"},
-            {"focus", "🎯 Фокус для геймпада вкл/выкл"},
     };
 
     private static final String PL_LATER = "pl_later";
@@ -186,7 +180,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
     private MediaSession session;
     private BroadcastReceiver cmdReceiver;
     private PlayerView boundView;
-    private PadMapper mapper;
     private ContentObserver mediaObs;
     private volatile boolean scanning;
     private final Runnable reloadR = new Runnable() {
@@ -228,9 +221,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         if (!remoteAny()) ensureSession();   // свой плеер всегда главный: гарнитура и системные клавиши идут сюда сразу
         loadTracks();
         ensureObserver();
-        mapper(context);
-        registerFocusWatch();
-        updateFocusCatcher();
         try {
             YtPipeline.prepare(appCtx);               // перенос настроек бывшего модуля «VOT перевод»
             YtAudioQueue.get(appCtx).tryDrain();      // ссылки, дожидавшиеся сети до перезапуска
@@ -243,8 +233,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         try { if (coverPool != null) coverPool.shutdownNow(); } catch (Throwable t) { }
         coverPool = null;
         coverCache.evictAll();
-        unregisterFocusWatch();
-        removeFocusCatcher();
         try {
             if (mediaObs != null && appCtx != null) appCtx.getContentResolver().unregisterContentObserver(mediaObs);
         } catch (Throwable t) { }
@@ -259,7 +247,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         tts = null;
         ttsReady = false;
         boundView = null;
-        padReleaseAll();
         try {
             if (cmdReceiver != null && appCtx != null) appCtx.unregisterReceiver(cmdReceiver);
         } catch (Throwable t) { }
@@ -280,121 +267,8 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
     }
 
     @Override public Object execute(Map<String, ?> data) { return null; }
-    @Override public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) {
-        if (event == null || !padFocusOn()) return;
-        int t = event.getEventType();
-        if ((t == AccessibilityEvent.TYPE_VIEW_CLICKED || t == AccessibilityEvent.TYPE_VIEW_FOCUSED
-                || t == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED || t == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
-                || t == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) && focusView != null) {
-            try {
-                android.view.accessibility.AccessibilityNodeInfo n = event.getSource();
-                boolean ed = isEditNode(n);
-                if (!ed && service != null) {                      // источник не поле, но поле ввода может уже быть в фокусе (браузеры)
-                    android.view.accessibility.AccessibilityNodeInfo f = service.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT);
-                    if (isEditNode(f)) { n = f; ed = true; }
-                }
-                focusLog(AccessibilityEvent.eventTypeToString(t).replace("TYPE_VIEW_", "") + ": "
-                        + (n == null || n.getClassName() == null ? "нет узла" : n.getClassName().toString().replaceAll(".*\\.", "")) + (ed ? " ✎" : ""));
-                if (ed) {
-                    android.graphics.Rect r = new android.graphics.Rect();
-                    n.getBoundsInScreen(r);
-                    int selS = -1, selE = -1;
-                    try { selS = n.getTextSelectionStart(); selE = n.getTextSelectionEnd(); } catch (Throwable x) { }
-                    suspendFocusCatcher(2500);                      // короткая пауза на передачу оконного фокуса приложению
-                    tapField(r, selS, selE, 0);
-                }
-            } catch (Throwable x) { }
-        }
-        if (t == AccessibilityEvent.TYPE_WINDOWS_CHANGED || t == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                || t == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
-            boolean now = imeShown(service);
-            if (now != imeUp) {
-                if (!now) focusSuspendUntil = 0;              // клавиатуру закрыли: окно фокуса возвращается сразу
-                imeUp = now;
-                updateFocusCatcher();               // клавиатура появилась или ушла: окно фокуса уступает или возвращается
-            }
-        }
-    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) { }
 
-    /**
-     * После снятия окна геймпадного фокуса даём приложению получить оконный фокус и нажимаем поле ввода.
-     * Делаем не более двух попыток; если клавиатура не появилась, сразу возвращаем окно геймпада.
-     */
-    private void tapField(final android.graphics.Rect r, final int selS, final int selE, final int attempt) {
-        final AccessibilityService s = svc;
-        final Handler hh = h;
-        if (s == null || hh == null || r == null || r.isEmpty() || Build.VERSION.SDK_INT < 24) return;
-        hh.postDelayed(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (imeShown(s)) {
-                        focusLog("клавиатура есть");
-                        return;
-                    }
-                    if (attempt >= 2) {
-                        focusLog("клавиатура не появилась после 2 тапов");
-                        focusSuspendUntil = 0;
-                        updateFocusCatcher();
-                        return;
-                    }
-
-                    android.graphics.Path path = new android.graphics.Path();
-                    path.moveTo(r.exactCenterX(), r.exactCenterY());
-                    android.accessibilityservice.GestureDescription g =
-                            new android.accessibilityservice.GestureDescription.Builder()
-                                    .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 50))
-                                    .build();
-                    boolean ok = s.dispatchGesture(g, null, null);
-                    focusLog("тап по полю " + Math.round(r.exactCenterX()) + "," + Math.round(r.exactCenterY())
-                            + (ok ? "" : " (не принят)") + ", попытка " + (attempt + 1));
-
-                    if (selS >= 0 && selE >= 0) {
-                        hh.postDelayed(new Runnable() {
-                            @Override public void run() {
-                                try {
-                                    android.view.accessibility.AccessibilityNodeInfo f =
-                                            s.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT);
-                                    if (isEditNode(f)) {
-                                        android.os.Bundle b = new android.os.Bundle();
-                                        b.putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, selS);
-                                        b.putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, selE);
-                                        f.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION, b);
-                                    }
-                                } catch (Throwable x) { }
-                            }
-                        }, 180);
-                    }
-                    tapField(r, selS, selE, attempt + 1);
-                } catch (Throwable x) {
-                    focusLog("тап: " + x);
-                    focusSuspendUntil = 0;
-                    updateFocusCatcher();
-                }
-            }
-        }, attempt == 0 ? 120 : 350);
-    }
-
-    private static boolean isEditNode(android.view.accessibility.AccessibilityNodeInfo n) {
-        if (n == null) return false;
-        try {
-            CharSequence c = n.getClassName();
-            return n.isEditable() || (c != null && c.toString().contains("EditText"));
-        } catch (Throwable t) { return false; }
-    }
-
-    /** Экранная клавиатура сейчас на экране (по списку окон службы). */
-    private boolean imeUp;
-
-    private static boolean imeShown(AccessibilityService service) {
-        try {
-            List<AccessibilityWindowInfo> ws = service == null ? null : service.getWindows();
-            if (ws == null) return false;
-            for (AccessibilityWindowInfo w : ws) {
-                if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return true;
-            }
-        } catch (Throwable t) { }
-        return false;
-    }
     @Override public Bitmap createIcon(int sizePx) { return null; }
 
     private SharedPreferences prefs() {
@@ -403,17 +277,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         movePrefs(c, p);
         return p;
-    }
-
-    /** Своя схема геймпада плеера включена (выключатель «pad_enabled»: выключают, когда геймпадом управляет другой модуль). */
-    private boolean padEnabled() {
-        SharedPreferences p = prefs();
-        return p == null || p.getBoolean("pad_enabled", true);
-    }
-
-    /** PadMapper для входящих событий геймпада; null, пока своя схема выключена. */
-    private PadMapper padM() {
-        return padEnabled() ? mapper : null;
     }
 
     private static boolean prefsMoved;
@@ -1524,28 +1387,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         pause();
         if (c instanceof Activity) {
             try {
-                final android.app.Dialog d = new android.app.Dialog(c, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
-                    // кнопки и стики геймпада: окно видео в фокусе, окно плеера их не получает
-                    @Override public boolean dispatchKeyEvent(KeyEvent e) {
-                        try {
-                            PadMapper m = padM();
-                            if (m != null && PadMapper.isPadEvent(e) && m.onKeyEvent(e)) return true;
-                        } catch (Throwable t) { }
-                        return super.dispatchKeyEvent(e);
-                    }
-
-                    @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
-                        if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-                            PadMapper m = padM();
-                            if (m != null) {
-                                try { m.onMotionEvent(e); } catch (Throwable t) { }
-                            }
-                            try { dialMotion(e); } catch (Throwable t) { }
-                            return true;
-                        }
-                        return super.dispatchGenericMotionEvent(e);
-                    }
-                };
+                final android.app.Dialog d = new android.app.Dialog(c, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
                 FrameLayout root = new FrameLayout(c);
                 root.setBackgroundColor(0xFF000000);
                 final android.widget.VideoView vv = new android.widget.VideoView(c);
@@ -2734,341 +2576,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         screenOffRx = null;
     }
 
-    // ---------------------------------------------------------- фокус для геймпада (оверлей)
-    //
-    // На Android 11 оси джойстика приходят только окну в фокусе. Прозрачное окно 1x1 из службы специальных
-    // возможностей без FLAG_NOT_FOCUSABLE получает фокус, а касания пропускает (FLAG_NOT_TOUCHABLE): стики, курки
-    // и кнопки идут в PadMapper и циферблат, пока окно плеера закрыто. Цена: приложение под окном теряет фокус
-    // (клавиатура, «Назад»), поэтому окно есть только при включённой настройке pad_focus, подключённом геймпаде,
-    // включённом и разблокированном экране и закрытом окне плеера. Кнопкой геймпада «Фокус» настройка выключается.
-
-    private View focusView;
-    private WindowManager focusWm;
-    private BroadcastReceiver focusScreenRx;
-    private InputManager.InputDeviceListener focusDevCb;
-    private final Runnable focusUpdate = new Runnable() {
-        @Override public void run() { applyFocusCatcher(); }
-    };
-
-    private boolean padFocusOn() {
-        SharedPreferences p = prefs();
-        return p != null && p.getBoolean("pad_focus", false);
-    }
-
-    private boolean padPresent() {
-        try {
-            for (int id : InputDevice.getDeviceIds()) {
-                InputDevice d = InputDevice.getDevice(id);
-                if (d == null || d.isVirtual()) continue;
-                int s = d.getSources();
-                if ((s & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-                        || (s & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return true;
-            }
-        } catch (Throwable t) { }
-        return false;
-    }
-
-    private boolean screenReady() {
-        try {
-            PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
-            if (pm != null && !pm.isInteractive()) return false;
-            KeyguardManager kg = (KeyguardManager) appCtx.getSystemService(Context.KEYGUARD_SERVICE);
-            return kg == null || !kg.isKeyguardLocked();
-        } catch (Throwable t) {
-            return true;
-        }
-    }
-
-    /** Пересчитать, нужно ли окно фокуса; можно вызывать откуда угодно, работа идёт в главном потоке. */
-    void updateFocusCatcher() {
-        Handler hh = h;
-        if (hh == null) return;
-        hh.removeCallbacks(focusUpdate);
-        hh.post(focusUpdate);
-    }
-
-    /** Окно плеера на экране (видно, не в фоне): оно само принимает геймпад, окно фокуса не нужно. */
-    private boolean playerOnScreen() {
-        PlayerView v = boundView;
-        return v != null && v.isAttachedToWindow() && v.getWindowVisibility() == View.VISIBLE;
-    }
-
-    private String focusWhy = "";
-    private final List<String> focusLog = new ArrayList<String>();
-    private int fcMotion;
-    private int fcKeys;
-    private long focusReaddAt;
-    private int focusNoFocusTicks;
-    private final Runnable focusTick = new Runnable() {
-        @Override public void run() { focusWatchdog(); }
-    };
-
-    /** Короткий журнал окна фокуса: его видно на экране плеера, чтобы понять, почему окно не работает. */
-    void focusLog(String msg) {
-        synchronized (focusLog) {
-            String t = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date());
-            focusLog.add(t + " " + msg);
-            while (focusLog.size() > 10) focusLog.remove(0);
-        }
-    }
-
-    String focusReport() {
-        if (!padFocusOn()) return "🎯 Окно фокуса: настройка выключена";
-        StringBuilder sb = new StringBuilder("🎯 Окно фокуса: ");
-        View v = focusView;
-        if (v == null) sb.append("нет (").append(focusWhy.length() == 0 ? "ещё не считалось" : focusWhy).append(")");
-        else sb.append("есть, в фокусе: ").append(v.hasWindowFocus() ? "да" : "НЕТ");
-        sb.append("\nГеймпад: ").append(padPresent() ? "найден" : "не найден")
-                .append(", событий в окно: оси ").append(fcMotion).append(", кнопки ").append(fcKeys);
-        synchronized (focusLog) {
-            for (String l : focusLog) sb.append("\n").append(l);
-        }
-        return sb.toString();
-    }
-
-    private void applyFocusCatcher() {
-        // Событие TYPE_WINDOWS_CHANGED может потеряться у некоторых оболочек: не возвращаем окно,
-        // пока системная клавиатура действительно видна (в том числе при срабатывании watchdog).
-        if (!imeUp && imeShown(svc)) {
-            imeUp = true;
-            focusLog("клавиатура обнаружена при проверке окна");
-        }
-        String why = null;
-        if (svc == null || appCtx == null) why = "нет службы специальных возможностей";
-        else if (!padFocusOn()) why = "настройка выключена";
-        else if (playerOnScreen()) why = "открыто окно плеера, оно принимает геймпад само";
-        else if (imeUp) why = "открыта клавиатура: окно уступило ей фокус";
-        else if (SystemClock.uptimeMillis() < focusSuspendUntil) why = "пауза: «назад» или ввод текста идёт приложению";
-        else if (!screenReady()) why = "экран выключен или заблокирован";
-        boolean want = why == null;
-        if (!(why == null ? "" : why).equals(focusWhy)) {
-            focusWhy = why == null ? "" : why;
-            if (!want) focusLog("ждёт: " + why);
-        }
-        if (want && focusView == null) addFocusCatcher();
-        else if (!want && focusView != null) {
-            focusLog("окно снято: " + why);
-            removeFocusCatcher();
-        }
-        Handler hh = h;
-        if (hh != null) {
-            hh.removeCallbacks(focusTick);
-            if (padFocusOn() && svc != null) hh.postDelayed(focusTick, 4000);   // страховка от пропущенных событий
-        }
-    }
-
-    /** Раз в 4 с: пересчёт условий; если окно есть, но фокуса нет 8 с, окно пересоздаётся (не чаще раза в 10 с). */
-    private void focusWatchdog() {
-        applyFocusCatcher();
-        View v = focusView;
-        if (v == null || v.hasWindowFocus()) {
-            focusNoFocusTicks = 0;
-            return;
-        }
-        focusNoFocusTicks++;
-        long now = SystemClock.uptimeMillis();
-        if (focusNoFocusTicks >= 2 && now - focusReaddAt > 10000) {
-            focusReaddAt = now;
-            focusNoFocusTicks = 0;
-            focusLog("фокуса нет 8 с: окно пересоздаётся");
-            removeFocusCatcher();
-            addFocusCatcher();
-        }
-    }
-
-    private void addFocusCatcher() {
-        try {
-            WindowManager wm = (WindowManager) svc.getSystemService(Context.WINDOW_SERVICE);
-            FocusCatcher v = new FocusCatcher(svc);
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    1, 1,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,   // клавиатура остаётся у приложения под окном
-                    PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.TOP | Gravity.START;
-            wm.addView(v, lp);
-            focusWm = wm;
-            focusView = v;
-            v.requestFocus();
-            focusLog("окно добавлено");
-        } catch (Throwable t) {
-            focusView = null;
-            focusWm = null;
-            focusLog("не удалось добавить окно: " + t);
-        }
-    }
-
-    private void removeFocusCatcher() {
-        View v = focusView;
-        focusView = null;
-        try {
-            if (v != null && focusWm != null) focusWm.removeView(v);
-        } catch (Throwable t) { }
-        focusWm = null;
-        if (v != null) padReleaseAll();
-    }
-
-    /** До этого момента (uptime) окно фокуса не показывается: «Назад» и ввод текста должны дойти до приложения под ним. */
-    private long focusSuspendUntil;
-
-    /**
-     * «Назад» пришёл окну фокуса, а не приложению. Системное «назад» из службы уходит в окно в фокусе, то есть
-     * снова в это же окно, поэтому окно убирается на время, «назад» нажимается уже приложению, потом окно возвращается.
-     */
-    private void passBack() {
-        final AccessibilityService s = svc;
-        if (s == null || h == null) return;
-        suspendFocusCatcher(900);
-        h.postDelayed(new Runnable() {
-            @Override public void run() {
-                try { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); } catch (Throwable t) { }
-            }
-        }, 150);
-    }
-
-    /** Убрать окно фокуса на ms миллисекунд; потом оно само вернётся, если условия те же. */
-    private void suspendFocusCatcher(long ms) {
-        focusSuspendUntil = SystemClock.uptimeMillis() + ms;
-        removeFocusCatcher();
-        focusLog("окно убрано на " + ms + " мс");
-        if (h != null) h.postDelayed(focusUpdate, ms + 50);
-    }
-
-    private void toggleFocusPref() {
-        SharedPreferences p = prefs();
-        if (p == null) return;
-        boolean now = !p.getBoolean("pad_focus", false);
-        p.edit().putBoolean("pad_focus", now).apply();
-        speak(now ? "Фокус для геймпада включён" : "Фокус для геймпада выключен");
-        updateFocusCatcher();
-    }
-
-    /** Экран включился или погас, геймпад подключили или отключили: окно фокуса пересчитывается. */
-    private void registerFocusWatch() {
-        Context c = appCtx;
-        if (c == null) return;
-        if (focusScreenRx == null) {
-            focusScreenRx = new BroadcastReceiver() {
-                @Override public void onReceive(Context ctx, Intent intent) { updateFocusCatcher(); }
-            };
-            IntentFilter f = new IntentFilter();
-            f.addAction(Intent.ACTION_SCREEN_ON);
-            f.addAction(Intent.ACTION_SCREEN_OFF);
-            f.addAction(Intent.ACTION_USER_PRESENT);
-            try { c.registerReceiver(focusScreenRx, f); }
-            catch (Throwable t) { focusScreenRx = null; }
-        }
-        if (focusDevCb == null) {
-            try {
-                InputManager im = (InputManager) c.getSystemService(Context.INPUT_SERVICE);
-                if (im != null) {
-                    focusDevCb = new InputManager.InputDeviceListener() {
-                        @Override public void onInputDeviceAdded(int id) { updateFocusCatcher(); }
-                        @Override public void onInputDeviceRemoved(int id) { updateFocusCatcher(); }
-                        @Override public void onInputDeviceChanged(int id) { }
-                    };
-                    im.registerInputDeviceListener(focusDevCb, h);
-                }
-            } catch (Throwable t) { focusDevCb = null; }
-        }
-    }
-
-    private void unregisterFocusWatch() {
-        Context c = appCtx;
-        if (c == null) return;
-        try { if (focusScreenRx != null) c.unregisterReceiver(focusScreenRx); } catch (Throwable t) { }
-        focusScreenRx = null;
-        try {
-            InputManager im = (InputManager) c.getSystemService(Context.INPUT_SERVICE);
-            if (im != null && focusDevCb != null) im.unregisterInputDeviceListener(focusDevCb);
-        } catch (Throwable t) { }
-        focusDevCb = null;
-        if (h != null) {
-            h.removeCallbacks(focusUpdate);
-            h.removeCallbacks(focusTick);
-        }
-    }
-
-    /** Невидимое окно, которое держит фокус ради стиков и кнопок геймпада. */
-    class FocusCatcher extends View {
-        FocusCatcher(Context c) {
-            super(c);
-            setFocusable(true);
-            setFocusableInTouchMode(true);
-        }
-
-        @Override public boolean onGenericMotionEvent(MotionEvent e) {
-            if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-                fcMotion++;
-                PadMapper m = padM();
-                if (m != null) {
-                    try { m.onMotionEvent(e); } catch (Throwable t) { }
-                }
-                try { dialMotion(e); } catch (Throwable t) { }
-                return true;
-            }
-            return super.onGenericMotionEvent(e);
-        }
-
-        @Override public boolean dispatchKeyEvent(KeyEvent e) {
-            try {
-                PadMapper m = padM();
-                if (m != null && PadMapper.isPadEvent(e)) {
-                    if (e.getAction() == KeyEvent.ACTION_DOWN) fcKeys++;
-                    m.onKeyEvent(e);
-                    return true;
-                }
-            } catch (Throwable t) { }
-            if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-                // «Назад» пришёл нам, а не приложению под окном: передаём его через службу
-                if (e.getAction() == KeyEvent.ACTION_UP) passBack();
-                return true;
-            }
-            return super.dispatchKeyEvent(e);
-        }
-
-        @Override public void onWindowFocusChanged(boolean hasFocus) {
-            super.onWindowFocusChanged(hasFocus);
-            focusLog(hasFocus ? "фокус получен" : "фокус потерян");
-            if (hasFocus) applyBars(); else padReleaseAll();
-        }
-
-        @Override protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            requestFocus();
-            post(new Runnable() {
-                @Override public void run() { applyBars(); }
-            });
-        }
-
-        /**
-         * Строка состояния скрыта, пока окно держит фокус (настройка pad_focus_fullscreen): систему рулит окно в
-         * фокусе. Режим «липкий»: потянуть с верхнего края, чтобы показать на время. Навигацию не трогаем.
-         */
-        @SuppressWarnings("deprecation")
-        void applyBars() {
-            SharedPreferences p = prefs();
-            boolean hide = p == null || p.getBoolean("pad_focus_fullscreen", true);
-            try {
-                if (Build.VERSION.SDK_INT >= 30) {
-                    WindowInsetsController c = getWindowInsetsController();
-                    if (c != null) {
-                        if (hide) {
-                            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                            c.hide(WindowInsets.Type.statusBars());
-                        } else {
-                            c.show(WindowInsets.Type.statusBars());
-                        }
-                    }
-                }
-                setSystemUiVisibility(hide
-                        ? (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY) : 0);
-            } catch (Throwable t) { }
-        }
-    }
-
     // ---------------------------------------------------------- пульт: другой плеер
 
     private String extPkg;
@@ -3143,100 +2650,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         return true;
     }
 
-    // ---------------------------------------------------------- стик-циферблат: место в треке по кругу
-
-    private boolean dialActive;
-    private float dialPos = -1f;
-    private float dialSent = -1f;
-    private long dialSentAt;
-
-    private boolean dialOn() {
-        SharedPreferences p = prefs();
-        return p == null || p.getBoolean("dial", true);
-    }
-
-    private boolean dialLeft() {
-        SharedPreferences p = prefs();
-        return p != null && p.getBoolean("dial_left", false);
-    }
-
-    /** Переключатель на картинке геймпада: циферблат на левом (left=true) или правом стике; второе нажатие выключает. */
-    private void toggleDial(boolean left) {
-        SharedPreferences p = prefs();
-        if (p == null) return;
-        boolean here = dialOn() && dialLeft() == left;
-        SharedPreferences.Editor e = p.edit();
-        if (here) {
-            e.putBoolean("dial", false);
-        } else {
-            e.putBoolean("dial", true);
-            e.putBoolean("dial_left", left);
-        }
-        e.apply();
-        dialActive = false;
-        dialPos = -1f;
-        dialSent = -1f;
-    }
-
-    /** Оси стика из события (служба или окно) -> циферблат. */
-    private void dialMotion(MotionEvent e) {
-        SharedPreferences p = prefs();
-        if (p == null || !p.getBoolean("dial", true) || !padEnabled()) return;
-        if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return;
-        if (e.getActionMasked() != MotionEvent.ACTION_MOVE) return;
-        PlayerView v = boundView;
-        if (v != null && v.padOpen) return;          // идёт настройка кнопок на картинке
-        InputDevice d = e.getDevice();
-        float x;
-        float y;
-        if (p.getBoolean("dial_left", false)) {
-            x = e.getAxisValue(MotionEvent.AXIS_X);
-            y = e.getAxisValue(MotionEvent.AXIS_Y);
-        } else {
-            boolean trig = d != null && (d.getMotionRange(MotionEvent.AXIS_LTRIGGER) != null
-                    || d.getMotionRange(MotionEvent.AXIS_BRAKE) != null);
-            boolean rxy = d != null && d.getMotionRange(MotionEvent.AXIS_RX) != null
-                    && d.getMotionRange(MotionEvent.AXIS_RY) != null;
-            boolean hasZ = d != null && d.getMotionRange(MotionEvent.AXIS_Z) != null;
-            boolean useRxy = rxy && (!trig || !hasZ);
-            x = e.getAxisValue(useRxy ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
-            y = e.getAxisValue(useRxy ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
-        }
-        dialStep(x, y);
-    }
-
-    /**
-     * Вверх = 0%, вправо = 25%, вниз = 50%, влево = 75%. Пока стик отклонён, играет место, на которое он указывает
-     * (перемотка по ходу движения, не чаще раза в 250 мс и не меньше чем на 1%). Вернул стик в центр: остаёшься там.
-     * Не то место: веди стик дальше по кругу. На обратном пути в центр угол замораживается.
-     */
-    private void dialStep(float x, float y) {
-        float r = (float) Math.hypot(x, y);
-        if (!dialActive) {
-            if (r < 0.75f) return;
-            dialActive = true;
-            dialSent = -1f;
-        } else if (r < 0.45f) {
-            dialActive = false;
-            float f = dialPos;
-            dialPos = -1f;
-            if (f >= 0f && Math.abs(f - dialSent) > 0.002f) seekFractionAny(f);
-            dialSent = -1f;
-            updateSession();                         // экран не трогаем: на e-ink не дёргается
-            return;
-        }
-        if (r < 0.6f) return;
-        double deg = Math.toDegrees(Math.atan2(x, -y));
-        if (deg < 0) deg += 360;
-        dialPos = (float) (deg / 360.0);
-        long now = SystemClock.uptimeMillis();
-        if (now - dialSentAt >= 250 && (dialSent < 0f || Math.abs(dialPos - dialSent) >= 0.01f)) {
-            dialSentAt = now;
-            dialSent = dialPos;
-            seekFractionAny(dialPos);
-        }
-    }
-
     /** Перемотка на долю трека: своего, а если свой не играет — чужого играющего плеера. */
     private void seekFractionAny(float f) {
         f = Math.max(0f, Math.min(1f, f));
@@ -3273,93 +2686,10 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         } catch (Throwable t) { }
     }
 
-    // ---------------------------------------------------------- кнопки геймпада: схема с картинкой
-    //
-    // Назначения хранит и разбирает PadMapper (нажатие, двойное, долгое), а события получает не от службы, а из
-    // открытого окна плеера: так же, как стик-циферблат. Крестовину и курки он разбирает из движений джойстика сам.
-
-    /** Один PadMapper на модуль; создаётся и до init(), чтобы экран настроек работал при выключенной службе. */
-    private PadMapper mapper(Context c) {
-        PadMapper m = mapper;
-        if (m != null) return m;
-        if (appCtx == null) {
-            appCtx = c.getApplicationContext();
-            h = new Handler(Looper.getMainLooper());
-        }
-        SharedPreferences p = prefs();   // тот же файл, что у экрана настроек хоста (с переносом прежних значений)
-        m = new PadMapper(p, ACTIONS, new PadMapper.Performer() {
-            @Override public void perform(String action) { doPerform(action); }
-        });
-        m.addDefault(KeyEvent.KEYCODE_BUTTON_A, "t", "play_pause");
-        m.addDefault(KeyEvent.KEYCODE_BUTTON_X, "t", "prev");
-        m.addDefault(KeyEvent.KEYCODE_BUTTON_Y, "t", "next");
-        m.addDefault(KeyEvent.KEYCODE_BUTTON_L1, "t", "seek_back");
-        m.addDefault(KeyEvent.KEYCODE_BUTTON_R1, "t", "seek_fwd");
-        m.addDefault(KeyEvent.KEYCODE_DPAD_UP, "t", "vol_up");
-        m.addDefault(KeyEvent.KEYCODE_DPAD_DOWN, "t", "vol_down");
-        m.addDefault(KeyEvent.KEYCODE_DPAD_LEFT, "t", "prev");
-        m.addDefault(KeyEvent.KEYCODE_DPAD_RIGHT, "t", "next");
-        m.addDefault(KeyEvent.KEYCODE_BUTTON_THUMBR, "t", "say_pct");   // нажатие правого стика (циферблат по умолчанию на нём): процент трека
-        m.addToggle(KeyEvent.KEYCODE_BUTTON_THUMBL, "🕹 Циферблат на этом стике", new PadMapper.Toggle() {
-            @Override public boolean isOn() { return dialOn() && dialLeft(); }
-            @Override public void toggle() { toggleDial(true); }
-        });
-        m.addToggle(KeyEvent.KEYCODE_BUTTON_THUMBR, "🕹 Циферблат на этом стике", new PadMapper.Toggle() {
-            @Override public boolean isOn() { return dialOn() && !dialLeft(); }
-            @Override public void toggle() { toggleDial(false); }
-        });
-        m.migrateLegacy("gbtn_");
-        // убранные из схемы действия (играть, пауза, стоп, без звука): старые назначения на них сбрасываются
-        SharedPreferences.Editor ce = p.edit();
-        boolean cleaned = false;
-        for (Map.Entry<String, ?> en : p.getAll().entrySet()) {
-            if (!en.getKey().startsWith("pm_") || !(en.getValue() instanceof String)) continue;
-            String v = (String) en.getValue();
-            if (v.equals("play") || v.equals("pause") || v.equals("stop") || v.equals("mute")) {
-                ce.remove(en.getKey());
-                cleaned = true;
-            }
-        }
-        if (cleaned) ce.apply();
-        mapper = m;
-        return m;
-    }
-
-    /** Окно потеряло фокус или закрылось: отпускаем всё, чтобы удержание не зависло. */
-    private void padReleaseAll() {
-        PadMapper m = mapper;
-        if (m != null) m.stop(null);
-    }
-
-    /**
-     * Через службу кнопки берём только при выключенном экране: окно фокуса и окно плеера тогда не существуют,
-     * и без этого геймпад молчит. При включённом экране кнопки приходят в окно, и здесь они не дублируются.
-     */
-    @Override public boolean onKeyEvent(KeyEvent e) {
-        try {
-            if (!padFocusOn() || appCtx == null) return false;
-            PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
-            if (pm == null || pm.isInteractive()) return false;
-            PadMapper m = padM();
-            if (m != null && PadMapper.isPadEvent(e)) return m.onKeyEvent(e);
-        } catch (Throwable t) { }
-        return false;
-    }
-
-    /** Android 14+: службе приходят движения джойстика, пока окно плеера не в фокусе. */
-    @Override public void onMotionEvent(MotionEvent e) {
-        PadMapper m = padM();
-        if (m != null) {
-            try { m.onMotionEvent(e); } catch (Throwable t) { }
-        }
-        try { dialMotion(e); } catch (Throwable t) { }
-    }
-
     private void doPerform(String a) {
         if (a == null) return;
         if (!a.startsWith("vol_") && videoControl(a)) return;
         if (!a.startsWith("vol_") && routeExternal(a)) return;
-        if (a.equals("focus")) { toggleFocusPref(); return; }
         if (a.equals("later")) { addCurrentTo(PL_LATER); return; }
         if (a.equals("fav")) { addCurrentTo(PL_FAV); return; }
         if (a.equals("pl_switch")) { switchList(); return; }
@@ -3427,18 +2757,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
                 "Пока открыто окно плеера: стики и кнопки приходят в него", true));
         r.add(SettingItem.toggle("tiles_one", "🖼 Плитки в один ряд (крупные)",
                 "Выключено: по две плитки в ряд", false));
-        r.add(SettingItem.toggle("pad_focus", "🎯 Держать фокус для геймпада",
-                "Прозрачное окно поверх экрана принимает стики и кнопки, пока окно плеера закрыто (Android 11); геймпад подключать необязательно. Минус: приложение под ним теряет фокус (клавиатура, «Назад»)", false));
-        r.add(SettingItem.toggle("pad_focus_fullscreen", "📺 Скрывать строку состояния",
-                "Пока работает окно фокуса: строка состояния скрыта (потянуть с верхнего края, чтобы показать на время)", true));
-        r.add(SettingItem.section("🎮 Геймпад (окно открыто)"));
-        r.add(SettingItem.toggle("pad_enabled", "🎮 Свои кнопки геймпада в плеере",
-                "Выключено: плеер не реагирует на кнопки, стики и циферблат геймпада (если геймпадом управляет другой модуль, чтобы действия не срабатывали дважды)", true));
-        r.add(SettingItem.custom("pad", "🎮 Кнопки геймпада", "Нажми кнопку на картинке и выбери, что она делает"));
-        r.add(SettingItem.toggle("intercept", "🚫 Перехват кнопок",
-                "Включено: назначенная кнопка только для плеера", true));
-        r.add(SettingItem.slider("long_ms", "⏱ Долгое нажатие, мс", "", 300, 1000, 50, 500));
-        r.add(SettingItem.slider("double_ms", "⏱⏱ Двойное нажатие, мс", "", 150, 600, 50, 300));
         r.add(SettingItem.section("🎧 Загрузка YouTube"));
         r.add(SettingItem.toggle("auto_mode", "🤖 Загружать автоматически",
                 "Включено: ссылки качаются сами, как только есть подходящая сеть. Выключено: ссылки ждут в списке «Загрузка», пока не нажмёшь на плитку.", true));
@@ -3475,7 +2793,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         if (appCtx != null) r.addAll(YtPipeline.votSettings(appCtx));
         r.add(SettingItem.section("⚙"));
         r.add(SettingItem.action("pin", "📌 Ярлык на рабочий стол", ""));
-        r.add(SettingItem.action("reset", "↺ Сбросить кнопки", ""));
         return r;
     }
 
@@ -3511,9 +2828,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         if ("pin".equals(key)) {
             try { im.manus.universalhost.ModuleShortcuts.pin(appCtx, this); }
             catch (Throwable t) { }
-        } else if ("reset".equals(key)) {
-            PadMapper m = mapper;
-            if (m != null) m.reset();
         } else if ("remote_any".equals(key)) {
             if (!remoteAny()) ensureSession();
         } else if ("auto_delete".equals(key)) {
@@ -3532,25 +2846,15 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
             coverCache.evictAll();                   // превью перечитаются в другом размере
             noCover.clear();
             refreshUiAll();
-        } else if ("pad_focus".equals(key)) {
-            updateFocusCatcher();
-        } else if ("pad_focus_fullscreen".equals(key)) {
-            View fv = focusView;
-            if (fv instanceof FocusCatcher) ((FocusCatcher) fv).applyBars();
-        } else if ("dial".equals(key) || "dial_left".equals(key)) {
-            dialActive = false;
-            dialPos = -1f;
         }
-    }
-
-    /** Схема кнопок геймпада: картинка геймпада с назначениями (живёт в настройках, а не в окне плеера). */
-    @Override public View createSettingsView(Context context, String key) {
-        return mapper(context).createView(context, "");
     }
 
     /** Главное окно плеера (отдельная карточка в недавних): сетка треков и плейлисты сверху; настройки остаются в хосте. */
     @Override public View createMainView(Context context) {
-        mapper(context);
+        if (appCtx == null) {
+            appCtx = context.getApplicationContext();
+            h = new Handler(Looper.getMainLooper());
+        }
         PlayerView pv = new PlayerView(context);
         mainView = pv;
         return pv;
@@ -3742,13 +3046,10 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         private final LinearLayout permBox;
         private final TextView nowTitle;
         private final Button bPlay;
-        private final Button bPad;
-        private final LinearLayout padBox;
         private final TextView trackHead;
         private final LinearLayout trackRows;
         private final TextView status;
         private Button bRev;
-        private boolean padOpen = false;
         private int listMode = 0;                  // 0 все песни, 1 «Послушать позже», 2 «Избранное»
         private Button bAll;
         private Button bLater;
@@ -3873,19 +3174,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
             lists.addView(bVideo, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             lists.addView(bScan, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
-            // геймпад: картинка открывается по кнопке; пока она открыта, кнопки геймпада выбирают
-            // назначение, а не управляют плеером
-            bPad = new Button(ctx);
-            bPad.setText("🎮");
-            bPad.setOnClickListener(new OnClickListener() {
-                @Override public void onClick(View v) { togglePad(); }
-            });
-            padBox = new LinearLayout(ctx);
-            padBox.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams padLp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-            padLp.leftMargin = -dp(12);
-            padLp.rightMargin = -dp(12);
-
             // песни
             trackHead = new TextView(ctx);
             trackHead.setTextSize(16);
@@ -3935,7 +3223,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             boundView = this;
-            updateFocusCatcher();
             applyKeepScreen();
             requestFocus();
             ensureObserver();
@@ -3952,42 +3239,12 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
             }, 250);
         }
 
-        /** Окно плеера ушло в фон или вернулось: окну фокуса пора появиться или исчезнуть. */
-        @Override protected void onWindowVisibilityChanged(int visibility) {
-            super.onWindowVisibilityChanged(visibility);
-            updateFocusCatcher();
-        }
-
         @Override protected void onDetachedFromWindow() {
             removeCallbacks(liveTick);
             if (boundView == this) boundView = null;
-            updateFocusCatcher();
             if (shieldParent != null) unlockTouch();
-            padReleaseAll();
             setKeepScreenOn(false);
             super.onDetachedFromWindow();
-        }
-
-        /** Стики, крестовина и курки в открытом окне плеера (Android 11 и ниже без Shizuku). */
-        @Override public boolean onGenericMotionEvent(MotionEvent e) {
-            if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-                PadMapper m = padM();
-                if (m != null) {
-                    try { m.onMotionEvent(e); } catch (Throwable t) { }
-                }
-                try { dialMotion(e); } catch (Throwable t) { }
-                return true;
-            }
-            return super.onGenericMotionEvent(e);
-        }
-
-        /** Кнопки геймпада в открытом окне плеера. */
-        @Override public boolean dispatchKeyEvent(KeyEvent e) {
-            try {
-                PadMapper m = padM();
-                if (m != null && PadMapper.isPadEvent(e) && m.onKeyEvent(e)) return true;
-            } catch (Throwable t) { }
-            return super.dispatchKeyEvent(e);
         }
 
         @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -3995,8 +3252,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
             if (hasFocus) {
                 reloadIfChanged();
                 refresh();
-            } else {
-                padReleaseAll();
             }
         }
 
@@ -4017,16 +3272,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
             bFav.setText((listMode == 2 ? "● " : "") + "⭐ " + plCount(PL_FAV));
             bVideo.setText((listMode == 3 ? "● " : "") + "🎬 " + videoIdx().size());
             if (bottomBar != null) bottomBar.refresh();
-        }
-
-        private void togglePad() {
-            padOpen = !padOpen;
-            padBox.removeAllViews();
-            if (padOpen) {
-                Context c = getContext();
-                padBox.addView(mapper(c).createView(c, ""));
-            }
-            bPad.setText(padOpen ? "🎮 ✕" : "🎮");
         }
 
         /**
@@ -4083,8 +3328,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
             Track t = (cur >= 0 && cur < tracks.size()) ? tracks.get(cur) : null;
             nowTitle.setText(t == null ? "Не играет" : "▶ " + t.title + "\n" + t.artist);
             bPlay.setText(isPlaying() ? "⏸" : "▶");
-            status.setText("Геймпад работает, пока это окно открыто и в фокусе.\n"
-                    + "Циферблат по треку: нажми стик на картинке 🎮 и включи его там.\n\n" + focusReport() + hsReport());
+            status.setText(hsReport());
             if (bAll != null) updateListButtons();
             if (bRev != null) bRev.setText(reverseOn() ? "🔃 ●" : "🔃");
             if (cur != markedCur) markCurrent(true);
