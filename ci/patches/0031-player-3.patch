@@ -1,0 +1,237 @@
+diff --git a/modules/AudioPlayer.java b/modules/AudioPlayer.java
+index 5a62d1d..6c310dd 100644
+--- a/modules/AudioPlayer.java
++++ b/modules/AudioPlayer.java
+@@ -3275,84 +2688,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+-    // ---------------------------------------------------------- кнопки геймпада: схема с картинкой
+-    //
+-    // Назначения хранит и разбирает PadMapper (нажатие, двойное, долгое), а события получает не от службы, а из
+-    // открытого окна плеера: так же, как стик-циферблат. Крестовину и курки он разбирает из движений джойстика сам.
+-
+-    /** Один PadMapper на модуль; создаётся и до init(), чтобы экран настроек работал при выключенной службе. */
+-    private PadMapper mapper(Context c) {
+-        PadMapper m = mapper;
+-        if (m != null) return m;
+-        if (appCtx == null) {
+-            appCtx = c.getApplicationContext();
+-            h = new Handler(Looper.getMainLooper());
+-        }
+-        SharedPreferences p = prefs();   // тот же файл, что у экрана настроек хоста (с переносом прежних значений)
+-        m = new PadMapper(p, ACTIONS, new PadMapper.Performer() {
+-            @Override public void perform(String action) { doPerform(action); }
+-        });
+-        m.addDefault(KeyEvent.KEYCODE_BUTTON_A, "t", "play_pause");
+-        m.addDefault(KeyEvent.KEYCODE_BUTTON_X, "t", "prev");
+-        m.addDefault(KeyEvent.KEYCODE_BUTTON_Y, "t", "next");
+-        m.addDefault(KeyEvent.KEYCODE_BUTTON_L1, "t", "seek_back");
+-        m.addDefault(KeyEvent.KEYCODE_BUTTON_R1, "t", "seek_fwd");
+-        m.addDefault(KeyEvent.KEYCODE_DPAD_UP, "t", "vol_up");
+-        m.addDefault(KeyEvent.KEYCODE_DPAD_DOWN, "t", "vol_down");
+-        m.addDefault(KeyEvent.KEYCODE_DPAD_LEFT, "t", "prev");
+-        m.addDefault(KeyEvent.KEYCODE_DPAD_RIGHT, "t", "next");
+-        m.addDefault(KeyEvent.KEYCODE_BUTTON_THUMBR, "t", "say_pct");   // нажатие правого стика (циферблат по умолчанию на нём): процент трека
+-        m.addToggle(KeyEvent.KEYCODE_BUTTON_THUMBL, "🕹 Циферблат на этом стике", new PadMapper.Toggle() {
+-            @Override public boolean isOn() { return dialOn() && dialLeft(); }
+-            @Override public void toggle() { toggleDial(true); }
+-        });
+-        m.addToggle(KeyEvent.KEYCODE_BUTTON_THUMBR, "🕹 Циферблат на этом стике", new PadMapper.Toggle() {
+-            @Override public boolean isOn() { return dialOn() && !dialLeft(); }
+-            @Override public void toggle() { toggleDial(false); }
+-        });
+-        m.migrateLegacy("gbtn_");
+-        // убранные из схемы действия (играть, пауза, стоп, без звука): старые назначения на них сбрасываются
+-        SharedPreferences.Editor ce = p.edit();
+-        boolean cleaned = false;
+-        for (Map.Entry<String, ?> en : p.getAll().entrySet()) {
+-            if (!en.getKey().startsWith("pm_") || !(en.getValue() instanceof String)) continue;
+-            String v = (String) en.getValue();
+-            if (v.equals("play") || v.equals("pause") || v.equals("stop") || v.equals("mute")) {
+-                ce.remove(en.getKey());
+-                cleaned = true;
+-            }
+-        }
+-        if (cleaned) ce.apply();
+-        mapper = m;
+-        return m;
+-    }
+-
+-    /** Окно потеряло фокус или закрылось: отпускаем всё, чтобы удержание не зависло. */
+-    private void padReleaseAll() {
+-        PadMapper m = mapper;
+-        if (m != null) m.stop(null);
+-    }
+-
+-    /**
+-     * Через службу кнопки берём только при выключенном экране: окно фокуса и окно плеера тогда не существуют,
+-     * и без этого геймпад молчит. При включённом экране кнопки приходят в окно, и здесь они не дублируются.
+-     */
+-    @Override public boolean onKeyEvent(KeyEvent e) {
+-        try {
+-            if (!padFocusOn() || appCtx == null) return false;
+-            PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+-            if (pm == null || pm.isInteractive()) return false;
+-            PadMapper m = padM();
+-            if (m != null && PadMapper.isPadEvent(e)) return m.onKeyEvent(e);
+-        } catch (Throwable t) { }
+-        return false;
+-    }
+-
+-    /** Android 14+: службе приходят движения джойстика, пока окно плеера не в фокусе. */
+-    @Override public void onMotionEvent(MotionEvent e) {
+-        PadMapper m = padM();
+-        if (m != null) {
+-            try { m.onMotionEvent(e); } catch (Throwable t) { }
+-        }
+-        try { dialMotion(e); } catch (Throwable t) { }
+-    }
+-
+     private void doPerform(String a) {
+@@ -3361,3 +2692,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         if (!a.startsWith("vol_") && routeExternal(a)) return;
+-        if (a.equals("focus")) { toggleFocusPref(); return; }
+         if (a.equals("later")) { addCurrentTo(PL_LATER); return; }
+@@ -3429,14 +2759,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+                 "Выключено: по две плитки в ряд", false));
+-        r.add(SettingItem.toggle("pad_focus", "🎯 Держать фокус для геймпада",
+-                "Прозрачное окно поверх экрана принимает стики и кнопки, пока окно плеера закрыто (Android 11); геймпад подключать необязательно. Минус: приложение под ним теряет фокус (клавиатура, «Назад»)", false));
+-        r.add(SettingItem.toggle("pad_focus_fullscreen", "📺 Скрывать строку состояния",
+-                "Пока работает окно фокуса: строка состояния скрыта (потянуть с верхнего края, чтобы показать на время)", true));
+-        r.add(SettingItem.section("🎮 Геймпад (окно открыто)"));
+-        r.add(SettingItem.toggle("pad_enabled", "🎮 Свои кнопки геймпада в плеере",
+-                "Выключено: плеер не реагирует на кнопки, стики и циферблат геймпада (если геймпадом управляет другой модуль, чтобы действия не срабатывали дважды)", true));
+-        r.add(SettingItem.custom("pad", "🎮 Кнопки геймпада", "Нажми кнопку на картинке и выбери, что она делает"));
+-        r.add(SettingItem.toggle("intercept", "🚫 Перехват кнопок",
+-                "Включено: назначенная кнопка только для плеера", true));
+-        r.add(SettingItem.slider("long_ms", "⏱ Долгое нажатие, мс", "", 300, 1000, 50, 500));
+-        r.add(SettingItem.slider("double_ms", "⏱⏱ Двойное нажатие, мс", "", 150, 600, 50, 300));
+         r.add(SettingItem.section("🎧 Загрузка YouTube"));
+@@ -3477,3 +2795,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         r.add(SettingItem.action("pin", "📌 Ярлык на рабочий стол", ""));
+-        r.add(SettingItem.action("reset", "↺ Сбросить кнопки", ""));
+         return r;
+@@ -3513,5 +2830,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+             catch (Throwable t) { }
+-        } else if ("reset".equals(key)) {
+-            PadMapper m = mapper;
+-            if (m != null) m.reset();
+         } else if ("remote_any".equals(key)) {
+@@ -3534,10 +2848,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+             refreshUiAll();
+-        } else if ("pad_focus".equals(key)) {
+-            updateFocusCatcher();
+-        } else if ("pad_focus_fullscreen".equals(key)) {
+-            View fv = focusView;
+-            if (fv instanceof FocusCatcher) ((FocusCatcher) fv).applyBars();
+-        } else if ("dial".equals(key) || "dial_left".equals(key)) {
+-            dialActive = false;
+-            dialPos = -1f;
+         }
+@@ -3545,10 +2851,8 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+-    /** Схема кнопок геймпада: картинка геймпада с назначениями (живёт в настройках, а не в окне плеера). */
+-    @Override public View createSettingsView(Context context, String key) {
+-        return mapper(context).createView(context, "");
+-    }
+-
+     /** Главное окно плеера (отдельная карточка в недавних): сетка треков и плейлисты сверху; настройки остаются в хосте. */
+     @Override public View createMainView(Context context) {
+-        mapper(context);
++        if (appCtx == null) {
++            appCtx = context.getApplicationContext();
++            h = new Handler(Looper.getMainLooper());
++        }
+         PlayerView pv = new PlayerView(context);
+@@ -3744,4 +3048,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         private final Button bPlay;
+-        private final Button bPad;
+-        private final LinearLayout padBox;
+         private final TextView trackHead;
+@@ -3750,3 +3052,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+         private Button bRev;
+-        private boolean padOpen = false;
+         private int listMode = 0;                  // 0 все песни, 1 «Послушать позже», 2 «Избранное»
+@@ -3875,15 +3176,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+-            // геймпад: картинка открывается по кнопке; пока она открыта, кнопки геймпада выбирают
+-            // назначение, а не управляют плеером
+-            bPad = new Button(ctx);
+-            bPad.setText("🎮");
+-            bPad.setOnClickListener(new OnClickListener() {
+-                @Override public void onClick(View v) { togglePad(); }
+-            });
+-            padBox = new LinearLayout(ctx);
+-            padBox.setOrientation(LinearLayout.VERTICAL);
+-            LinearLayout.LayoutParams padLp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+-            padLp.leftMargin = -dp(12);
+-            padLp.rightMargin = -dp(12);
+-
+             // песни
+@@ -3937,3 +3225,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+             boundView = this;
+-            updateFocusCatcher();
+             applyKeepScreen();
+@@ -3954,8 +3241,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+-        /** Окно плеера ушло в фон или вернулось: окну фокуса пора появиться или исчезнуть. */
+-        @Override protected void onWindowVisibilityChanged(int visibility) {
+-            super.onWindowVisibilityChanged(visibility);
+-            updateFocusCatcher();
+-        }
+-
+         @Override protected void onDetachedFromWindow() {
+@@ -3963,5 +3244,3 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+             if (boundView == this) boundView = null;
+-            updateFocusCatcher();
+             if (shieldParent != null) unlockTouch();
+-            padReleaseAll();
+             setKeepScreenOn(false);
+@@ -3970,24 +3249,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+-        /** Стики, крестовина и курки в открытом окне плеера (Android 11 и ниже без Shizuku). */
+-        @Override public boolean onGenericMotionEvent(MotionEvent e) {
+-            if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+-                PadMapper m = padM();
+-                if (m != null) {
+-                    try { m.onMotionEvent(e); } catch (Throwable t) { }
+-                }
+-                try { dialMotion(e); } catch (Throwable t) { }
+-                return true;
+-            }
+-            return super.onGenericMotionEvent(e);
+-        }
+-
+-        /** Кнопки геймпада в открытом окне плеера. */
+-        @Override public boolean dispatchKeyEvent(KeyEvent e) {
+-            try {
+-                PadMapper m = padM();
+-                if (m != null && PadMapper.isPadEvent(e) && m.onKeyEvent(e)) return true;
+-            } catch (Throwable t) { }
+-            return super.dispatchKeyEvent(e);
+-        }
+-
+         @Override public void onWindowFocusChanged(boolean hasFocus) {
+@@ -3997,4 +3254,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+                 refresh();
+-            } else {
+-                padReleaseAll();
+             }
+@@ -4021,12 +3276,2 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+ 
+-        private void togglePad() {
+-            padOpen = !padOpen;
+-            padBox.removeAllViews();
+-            if (padOpen) {
+-                Context c = getContext();
+-                padBox.addView(mapper(c).createView(c, ""));
+-            }
+-            bPad.setText(padOpen ? "🎮 ✕" : "🎮");
+-        }
+-
+         /**
+@@ -4085,4 +3330,3 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, ISettingsViewPro
+             bPlay.setText(isPlaying() ? "⏸" : "▶");
+-            status.setText("Геймпад работает, пока это окно открыто и в фокусе.\n"
+-                    + "Циферблат по треку: нажми стик на картинке 🎮 и включи его там.\n\n" + focusReport() + hsReport());
++            status.setText(hsReport());
+             if (bAll != null) updateListButtons();
