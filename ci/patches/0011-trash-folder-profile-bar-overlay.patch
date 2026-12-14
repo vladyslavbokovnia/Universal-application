@@ -1,0 +1,643 @@
+diff --git a/modules/AudioPlayer.java b/modules/AudioPlayer.java
+index 08cb81b..b981005 100644
+--- a/modules/AudioPlayer.java
++++ b/modules/AudioPlayer.java
+@@ -808,10 +808,10 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+                 else names.add((e[1] + "\t" + e[2]).toLowerCase(Locale.ROOT));
+             }
+         }
+-        if (uris.isEmpty() && names.isEmpty()) return hid;
+         for (int i = 0; i < hid.length; i++) {
+             Track t = tracks.get(i);
+-            if (t.uri != null && uris.contains(t.uri.toString())) hid[i] = true;
++            if (isTrashed(t)) hid[i] = true;                         // удалённые видны только в списке «🗑 Удалённые»
++            else if (t.uri != null && uris.contains(t.uri.toString())) hid[i] = true;
+             else if (names.contains((t.title + "\t" + t.artist).toLowerCase(Locale.ROOT))) hid[i] = true;
+         }
+         return hid;
+@@ -1601,11 +1601,11 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         String[] labels = new String[n + 2];
+         for (int i = 0; i < n; i++) labels[i] = YtVariants.ALL[i].label;
+         labels[n] = "↗ Открыть в браузере (профиль вкладки)";
+-        labels[n + 1] = "↗ Открыть в последнем выбранном профиле";
++        labels[n + 1] = "↗ Открыть в профиле… (выбрать)";
+         boolean shown = PanelConfirm.pick(ctx, "Загрузить ролик", labels, -1, new PanelConfirm.OnPick() {
+             @Override public void pick(int index) {
+                 if (index == n) { openInBrowser(ctx, url, -1); return; }
+-                if (index > n) { openInBrowser(ctx, url, -2); return; }
++                if (index > n) { openInBrowser(ctx, url, -3); return; }
+                 YtVariants.Variant v = YtVariants.ALL[index];
+                 if (YtVariants.submit(ctx, url, title, v)) toast(v.glyph() + " отправлено на загрузку");
+             }
+@@ -1619,7 +1619,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         openInBrowser(c, url, lp != null && lp.getBoolean("link_last_profile", false) ? -2 : -1);
+     }
+ 
+-    /** profile: -1 профиль активной вкладки, -2 профиль, выбранный в браузере последним. */
++    /** profile: -1 профиль активной вкладки, -2 профиль, выбранный в браузере последним, -3 браузер сам спросит профиль. */
+     void openInBrowser(Context c, String url, int profile) {
+         try {
+             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+@@ -1776,45 +1776,36 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         scrim.requestFocus();
+     }
+ 
++    /** Удалить трек: файл переезжает в видимую подпапку «Удалённые» рядом с ним (список «🗑 Удалённые»); уже удалённый удаляется насовсем. */
+     private void deleteTrack(final int i) {
+         if (i < 0 || i >= tracks.size() || appCtx == null) return;
+-        final Track t = tracks.get(i);
+-        long len = -1;
+-        try { if (t.path != null) len = new File(t.path).length(); } catch (Throwable th) { }
+-        if (len > TRASH_SYNC_MAX && len <= TRASH_FILE_MAX && h != null) {   // большой файл: копия для отмены не на главном потоке
+-            toast("Сохраняю копию для отмены…");
+-            new Thread(new Runnable() {
+-                @Override public void run() {
+-                    final String[] bk = trashBackup(t);
+-                    h.post(new Runnable() {
+-                        @Override public void run() {
+-                            int idx = tracks.indexOf(t);
+-                            if (idx >= 0) deleteTrackNow(idx, bk); else trashDiscard(bk);
+-                        }
+-                    });
+-                }
+-            }).start();
+-            return;
+-        }
+-        deleteTrackNow(i, len > TRASH_FILE_MAX ? null : trashBackup(t));
++        Track t = tracks.get(i);
++        deleteTrackNow(i, !isTrashed(t) && trashMove(t, false));
+     }
+ 
+-    private void deleteTrackNow(int i, String[] bk) {
+-        if (i < 0 || i >= tracks.size() || appCtx == null) { trashDiscard(bk); return; }
++    /** moved: файл уже перемещён в «Удалённые»; иначе файл удаляется насовсем. */
++    private void deleteTrackNow(int i, boolean moved) {
++        if (i < 0 || i >= tracks.size() || appCtx == null) return;
+         Track t = tracks.get(i);
+         boolean wasCur = (i == cur);
+         int[] q0 = queue;
+         int qp = (q0 != null && wasCur) ? queuePos(q0) : -1;
+-        try {
+-            int n = appCtx.getContentResolver().delete(t.uri, null, null);
+-            if (n <= 0) throw new Exception("система отказала");
+-        } catch (Throwable th) {
+-            trashDiscard(bk);
+-            toast("Не удалось удалить");
+-            speak("Не удалось удалить");
+-            return;
++        if (moved) {
++            StringBuilder lists = new StringBuilder();
++            String u = t.uri.toString();
++            for (String[] e : plLoad(PL_LATER)) if (e[0].equals(u)) { lists.append('L'); break; }
++            for (String[] e : plLoad(PL_FAV)) if (e[0].equals(u)) { lists.append('F'); break; }
++            trashLogAdd(u, lists.toString());
++        } else {
++            try {
++                int n = appCtx.getContentResolver().delete(t.uri, null, null);
++                if (n <= 0) throw new Exception("система отказала");
++            } catch (Throwable th) {
++                toast("Не удалось удалить");
++                speak("Не удалось удалить");
++                return;
++            }
+         }
+-        trashPush(bk);
+         tracks.remove(i);
+         plPurge(t);
+         if (q0 != null) {                            // очередь плейлиста: убираем трек и сдвигаем номера
+@@ -1857,126 +1848,38 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         } else {
+             if (i < cur) cur--;
+         }
+-        toast(bk != null ? "Удалено (можно вернуть)" : "Удалено, вернуть нельзя");
++        if (moved) loadTracks();                      // файл остался в медиатеке, уже в папке «Удалённые»
++        toast(moved ? "Удалено: список «🗑 Удалённые»" : "Удалено насовсем");
+         speak("Удалено");
+         refreshUiAll();
+         if (bottomBar != null) bottomBar.refresh();
+     }
+ 
+-    // ---------------------------------------------------------- корзина: «Отменить удаление»
++    // ---------------------------------------------------------- «Удалённые»: видимая папка и список, без скрытых копий
+     //
+-    // Перед удалением копия файла кладётся в закрытую папку плеера (последние TRASH_MAX удалённых, до
+-    // TRASH_TOTAL_MAX байт). «↩ Отменить удаление» возвращает последний удалённый трек на прежнее место,
+-    // в «Послушать позже» / «Избранное» и с запомненным местом в треке. Файлы больше TRASH_FILE_MAX не копируются.
+-
+-    private static final int TRASH_MAX = 5;
+-    private static final long TRASH_SYNC_MAX = 30L << 20;
+-    private static final long TRASH_FILE_MAX = 300L << 20;
+-    private static final long TRASH_TOTAL_MAX = 700L << 20;
+-    private boolean undoBusy;
+-
+-    private File trashDir() {
+-        File d = new File(appCtx.getFilesDir(), "trash");
+-        d.mkdirs();
+-        return d;
+-    }
+-
+-    /** Записи корзины, старые первыми: {файл, имя файла, путь, mime, название, исполнитель, видео 0/1, списки L/F, место в треке}. */
+-    private List<String[]> trashLoad() {
+-        List<String[]> r = new ArrayList<String[]>();
+-        SharedPreferences p = prefs();
+-        if (p == null) return r;
+-        for (String line : p.getString("trash_idx", "").split("\n")) {
+-            if (line.length() == 0) continue;
+-            String[] f = line.split("\t", -1);
+-            if (f.length >= 9) r.add(f);
+-        }
+-        return r;
+-    }
++    // Удаление не стирает файл, а переносит его в подпапку «Удалённые» той же папки (Music/…/Удалённые/): копий нет,
++    // места не занимается ни байта сверх файла, папку видно в файловом менеджере. Все файлы из таких папок плеер
++    // показывает отдельным списком «🗑 Удалённые», а не в общем списке и не в «Видео». Там же: «↩» возвращает файл на
++    // место, «🗑» удаляет насовсем. «↩ Отменить удаление» (кнопка панели, команда пульта) возвращает последний
++    // удалённый. Вернувшийся трек получает обратно «Послушать позже» / «Избранное» (место в треке не терялось).
+ 
+-    private void trashSave(List<String[]> l) {
+-        SharedPreferences p = prefs();
+-        if (p == null) return;
+-        StringBuilder sb = new StringBuilder();
+-        for (String[] e : l) {
+-            for (int k = 0; k < 9; k++) {
+-                if (k > 0) sb.append('\t');
+-                sb.append(clean(e[k]));
+-            }
+-            sb.append('\n');
+-        }
+-        p.edit().putString("trash_idx", sb.toString()).apply();
+-    }
++    private static final String TRASH_DIR = "Удалённые";
+ 
+-    private static void copyStream(java.io.InputStream in, java.io.OutputStream out) throws java.io.IOException {
+-        try {
+-            byte[] buf = new byte[65536];
+-            int n;
+-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+-        } finally {
+-            try { in.close(); } catch (Throwable th) { }
+-            try { out.close(); } catch (Throwable th) { }
+-        }
++    private static boolean isTrashed(Track t) {
++        return t != null && t.path != null && t.path.contains("/" + TRASH_DIR + "/");
+     }
+ 
+-    /** Копия файла в корзину перед удалением; null: копии нет (удалить можно, вернуть нельзя). */
+-    private String[] trashBackup(Track t) {
+-        if (t == null || t.uri == null || t.id < 0 || appCtx == null) return null;
+-        java.io.InputStream in = null;
+-        java.io.OutputStream out = null;
+-        File dst = null;
+-        try {
+-            String name = t.path != null ? new File(t.path).getName() : (t.title + (t.video ? ".mp4" : ".mp3"));
+-            dst = new File(trashDir(), System.currentTimeMillis() + "_" + t.id + ".bin");
+-            in = appCtx.getContentResolver().openInputStream(t.uri);
+-            if (in == null) return null;
+-            out = new java.io.FileOutputStream(dst);
+-            byte[] buf = new byte[65536];
+-            long total = 0;
+-            int n;
+-            while ((n = in.read(buf)) > 0) {
+-                out.write(buf, 0, n);
+-                total += n;
+-                if (total > TRASH_FILE_MAX) throw new Exception("слишком большой");
+-            }
+-            out.close();
+-            out = null;
+-            String mime = appCtx.getContentResolver().getType(t.uri);
+-            if (mime == null || mime.length() == 0) mime = t.video ? "video/mp4" : "audio/mpeg";
+-            String u = t.uri.toString();
+-            StringBuilder lists = new StringBuilder();
+-            for (String[] e : plLoad(PL_LATER)) if (e[0].equals(u)) { lists.append('L'); break; }
+-            for (String[] e : plLoad(PL_FAV)) if (e[0].equals(u)) { lists.append('F'); break; }
+-            Integer pos = posLoad().get(u);
+-            return new String[]{dst.getName(), name, t.path == null ? "" : t.path, mime, t.title, t.artist,
+-                    t.video ? "1" : "0", lists.toString(), pos == null ? "0" : String.valueOf(pos)};
+-        } catch (Throwable th) {
+-            if (dst != null) dst.delete();
+-            return null;
+-        } finally {
+-            try { if (in != null) in.close(); } catch (Throwable th) { }
+-            try { if (out != null) out.close(); } catch (Throwable th) { }
+-        }
+-    }
+-
+-    private void trashDiscard(String[] bk) {
+-        if (bk == null || appCtx == null) return;
+-        try { new File(trashDir(), bk[0]).delete(); } catch (Throwable th) { }
++    private int trashCount() {
++        int n = 0;
++        for (Track t : tracks) if (isTrashed(t)) n++;
++        return n;
+     }
+ 
+-    /** Файл удалён: запись остаётся в корзине; старые записи и всё сверх лимита по объёму выбрасываются. */
+-    private void trashPush(String[] bk) {
+-        if (bk == null || appCtx == null) return;
+-        List<String[]> l = trashLoad();
+-        l.add(bk);
+-        while (l.size() > TRASH_MAX) trashDiscard(l.remove(0));
+-        while (l.size() > 1) {
+-            long total = 0;
+-            for (String[] e : l) total += new File(trashDir(), e[0]).length();
+-            if (total <= TRASH_TOTAL_MAX) break;
+-            trashDiscard(l.remove(0));
+-        }
+-        trashSave(l);
++    /** Номера удалённых треков в tracks (в порядке списка). */
++    private List<Integer> trashIdx() {
++        List<Integer> r = new ArrayList<Integer>();
++        for (int i = 0; i < tracks.size(); i++) if (isTrashed(tracks.get(i))) r.add(Integer.valueOf(i));
++        return r;
+     }
+ 
+     private static String relativeDir(String path) {
+@@ -1991,143 +1894,131 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         }
+     }
+ 
+-    /** 0: не удалось; 1: файл вернулся через медиатеку (уже в списке); 2: файл записан на прежнее место, нужно сканирование. */
+-    private int trashRestore(String[] e) {
+-        File src = new File(trashDir(), e[0]);
+-        if (!src.isFile()) return 0;
+-        String path = e[2];
+-        if (path.startsWith("/")) {                         // прямая запись по прежнему пути (если у приложения есть доступ ко всем файлам)
+-            File dst = new File(path);
+-            if (!dst.exists()) {
+-                try {
+-                    File dir = dst.getParentFile();
+-                    if (dir != null) dir.mkdirs();
+-                    copyStream(new java.io.FileInputStream(src), new java.io.FileOutputStream(dst));
+-                    if (dst.length() == src.length()) return 2;
+-                    dst.delete();
+-                } catch (Throwable th) {
+-                    try { dst.delete(); } catch (Throwable t2) { }
+-                }
+-            }
++    /** Перенос файла средствами медиатеки (номер и адрес трека не меняются): в «Удалённые» или обратно. */
++    private boolean trashMove(Track t, boolean back) {
++        if (t == null || t.uri == null || t.id < 0 || t.path == null || appCtx == null) return false;
++        if (Build.VERSION.SDK_INT < 29) return false;
++        String rel = relativeDir(t.path);
++        if (rel == null) return false;
++        String target;
++        if (back) {
++            String tail = TRASH_DIR + "/";
++            if (!rel.endsWith(tail) || rel.length() == tail.length()) return false;
++            target = rel.substring(0, rel.length() - tail.length());
++        } else {
++            target = rel + TRASH_DIR + "/";
+         }
+-        boolean video = "1".equals(e[6]);
+-        android.content.ContentResolver cr = appCtx.getContentResolver();
+-        Uri coll = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+-        String rel = relativeDir(path);
+-        String[] tries = rel == null ? new String[]{null} : new String[]{rel, null};
+-        for (int k = 0; k < tries.length; k++) {
++        try {
+             android.content.ContentValues cv = new android.content.ContentValues();
+-            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, e[1]);
+-            cv.put(MediaStore.MediaColumns.MIME_TYPE, e[3]);
+-            if (!video) {
+-                cv.put(MediaStore.Audio.Media.TITLE, e[4]);
+-                cv.put(MediaStore.Audio.Media.ARTIST, e[5]);
+-                cv.put(MediaStore.Audio.Media.IS_MUSIC, 1);
+-            }
+-            if (Build.VERSION.SDK_INT >= 29) {
+-                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, tries[k] != null ? tries[k] : (video ? "Movies/" : "Music/"));
+-                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+-            }
+-            Uri u = null;
+-            try { u = cr.insert(coll, cv); } catch (Throwable th) { u = null; }
+-            if (u == null) continue;
+-            try {
+-                copyStream(new java.io.FileInputStream(src), cr.openOutputStream(u));
+-                if (Build.VERSION.SDK_INT >= 29) {
+-                    android.content.ContentValues done = new android.content.ContentValues();
+-                    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+-                    cr.update(u, done, null, null);
+-                }
+-                return 1;
+-            } catch (Throwable th) {
+-                try { cr.delete(u, null, null); } catch (Throwable t2) { }
+-            }
++            cv.put(MediaStore.MediaColumns.RELATIVE_PATH, target);
++            return appCtx.getContentResolver().update(t.uri, cv, null, null) > 0;
++        } catch (Throwable th) {
++            return false;
+         }
+-        return 0;
+     }
+ 
+-    /** «Отменить удаление»: возвращается последний удалённый трек (до TRASH_MAX подряд). */
+-    private void undoDelete() {
+-        if (undoBusy || h == null || appCtx == null) return;
+-        List<String[]> l = trashLoad();
+-        if (l.isEmpty()) { toast("Нечего возвращать"); speak("Нечего возвращать"); return; }
+-        final String[] e = l.get(l.size() - 1);
+-        undoBusy = true;
+-        toast("↩ Возвращаю: " + e[4]);
+-        new Thread(new Runnable() {
+-            @Override public void run() {
+-                int how = 0;
+-                try { how = trashRestore(e); } catch (Throwable th) { how = 0; }
+-                final int fh = how;
+-                h.post(new Runnable() {
+-                    @Override public void run() {
+-                        if (fh == 0) {
+-                            undoBusy = false;
+-                            toast("Не удалось вернуть");
+-                            speak("Не удалось вернуть");
+-                        } else if (fh == 1) {
+-                            finishUndo(e);
+-                        } else {
+-                            final boolean[] fin = {false};
+-                            final Runnable once = new Runnable() {
+-                                @Override public void run() {
+-                                    if (fin[0]) return;
+-                                    fin[0] = true;
+-                                    finishUndo(e);
+-                                }
+-                            };
+-                            try {
+-                                MediaScannerConnection.scanFile(appCtx, new String[]{e[2]}, null,
+-                                        new MediaScannerConnection.OnScanCompletedListener() {
+-                                            @Override public void onScanCompleted(String p, Uri u) { h.post(once); }
+-                                        });
+-                            } catch (Throwable th) { }
+-                            h.postDelayed(once, 8000);
+-                        }
+-                    }
+-                });
+-            }
+-        }).start();
++    /** Журнал удалений (старые первыми): строки «адрес трека, списки L/F, в которых он был». */
++    private List<String[]> trashLog() {
++        List<String[]> r = new ArrayList<String[]>();
++        SharedPreferences p = prefs();
++        if (p == null) return r;
++        for (String line : p.getString("trash_log", "").split("\n")) {
++            if (line.length() == 0) continue;
++            String[] f = line.split("\t", -1);
++            if (f.length >= 2) r.add(f);
++        }
++        return r;
+     }
+ 
+-    private void finishUndo(String[] e) {
+-        undoBusy = false;
+-        List<String[]> l = trashLoad();
+-        for (int i = l.size() - 1; i >= 0; i--) if (l.get(i)[0].equals(e[0])) l.remove(i);
+-        trashSave(l);
+-        trashDiscard(e);
++    private void trashLogSave(List<String[]> l) {
++        SharedPreferences p = prefs();
++        if (p == null) return;
++        StringBuilder sb = new StringBuilder();
++        int from = Math.max(0, l.size() - 300);
++        for (int i = from; i < l.size(); i++) sb.append(clean(l.get(i)[0])).append('\t').append(clean(l.get(i)[1])).append('\n');
++        p.edit().putString("trash_log", sb.toString()).apply();
++    }
++
++    private void trashLogAdd(String uri, String lists) {
++        List<String[]> l = trashLog();
++        for (int i = l.size() - 1; i >= 0; i--) if (l.get(i)[0].equals(uri)) l.remove(i);
++        l.add(new String[]{uri, lists});
++        trashLogSave(l);
++    }
++
++    /** Достаёт из журнала и возвращает списки трека (пусто, если записи нет). */
++    private String trashLogTake(String uri) {
++        List<String[]> l = trashLog();
++        String lists = "";
++        for (int i = l.size() - 1; i >= 0; i--) {
++            if (l.get(i)[0].equals(uri)) { lists = l.get(i)[1]; l.remove(i); }
++        }
++        trashLogSave(l);
++        return lists;
++    }
++
++    /** Вернуть удалённый трек на прежнее место. */
++    private void restoreTrashed(Track t) {
++        if (t == null || t.uri == null) return;
++        String u = t.uri.toString();
++        String title = t.title;
++        if (!trashMove(t, true)) {
++            toast("Не удалось вернуть");
++            speak("Не удалось вернуть");
++            return;
++        }
++        String lists = trashLogTake(u);
+         loadTracks();
+         int ti = -1;
+         for (int i = 0; i < tracks.size(); i++) {
+-            if (e[2].length() > 0 && e[2].equals(tracks.get(i).path)) { ti = i; break; }
+-        }
+-        if (ti < 0) ti = findTrack(new String[]{"-", e[4], e[5]});
+-        if (ti >= 0 && tracks.get(ti).uri != null) {
+-            Track t = tracks.get(ti);
+-            String u = t.uri.toString();
+-            String[] en = new String[]{u, t.title, t.artist};
+-            for (int k = 0; k < e[7].length(); k++) {
+-                String key = e[7].charAt(k) == 'L' ? PL_LATER : PL_FAV;
++            Track x = tracks.get(i);
++            if (x.uri != null && x.uri.toString().equals(u)) { ti = i; break; }
++        }
++        if (ti >= 0) {
++            Track r = tracks.get(ti);
++            String[] en = new String[]{u, r.title, r.artist};
++            for (int k = 0; k < lists.length(); k++) {
++                String key = lists.charAt(k) == 'L' ? PL_LATER : PL_FAV;
+                 List<String[]> pl = plLoad(key);
+                 boolean has = false;
+                 for (String[] x : pl) if (sameEntry(x, en)) { has = true; break; }
+                 if (!has) { pl.add(en); plSave(key, pl); }
+             }
+-            int pos = 0;
+-            try { pos = Integer.parseInt(e[8]); } catch (Throwable th) { }
+-            if (pos > 0) {
+-                LinkedHashMap<String, Integer> m = posLoad();
+-                m.remove(u);
+-                m.put(u, Integer.valueOf(pos));
+-                posStore(m);
+-            }
+         }
+         refreshUiAll();
+         if (bottomBar != null) bottomBar.refresh();
+-        toast("↩ Возвращено: " + e[4]);
++        toast("↩ Возвращено: " + title);
+         speak("Возвращено");
+     }
+ 
++    /** «Отменить удаление»: возвращается последний удалённый трек, который ещё лежит в «Удалённых». */
++    private void undoDelete() {
++        List<String[]> l = trashLog();
++        for (int k = l.size() - 1; k >= 0; k--) {
++            for (Track t : tracks) {
++                if (isTrashed(t) && t.uri != null && t.uri.toString().equals(l.get(k)[0])) {
++                    restoreTrashed(t);
++                    return;
++                }
++            }
++        }
++        List<Integer> ti = trashIdx();                    // журнала нет (файлы положили в «Удалённые» сами): берём первый в списке
++        if (!ti.isEmpty()) { restoreTrashed(tracks.get(ti.get(0).intValue())); return; }
++        toast("Нечего возвращать");
++        speak("Нечего возвращать");
++    }
++
++    /** Играть удалённые, начиная с выбранной (список «🗑 Удалённые»). */
++    void playFromTrash(int idx) {
++        List<Integer> ti = trashIdx();
++        int[] arr = new int[ti.size()];
++        for (int i = 0; i < arr.length; i++) arr[i] = ti.get(i).intValue();
++        if (idx == cur && listSrc == 2 && mp != null && prepared) { toggle(); return; }
++        queue = arr;
++        listSrc = 2;
++        playAt(idx);
++    }
++
+     // ---------------------------------------------------------- закладка: нажатие ставит, следующее переходит
+ 
+     private boolean bookmarkSet() {
+@@ -3258,7 +3149,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+             {"link_last_profile", "🔗 Ссылки: в последнем выбранном профиле", "0"},
+     };
+     private static final String[] BAR_DEFAULTS = {"list:0", "list:1", "list:2", "list:3", "scan", "list:4"};
+-    private static final String[] BAR_LISTS = {"♫ Все песни", "🕓 Послушать позже", "⭐ Избранное", "🎬 Видео", "⬇ Загрузка"};
++    private static final String[] BAR_LISTS = {"♫ Все песни", "🕓 Послушать позже", "⭐ Избранное", "🎬 Видео", "⬇ Загрузка", "🗑 Удалённые"};
+ 
+     /** Все варианты назначения: {id, название}. Первый пункт делает кнопку пустой. */
+     private List<String[]> barOptions() {
+@@ -3400,7 +3291,6 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+             setOverScrollMode(View.OVER_SCROLL_NEVER);
+             setBackgroundColor(0x00000000);
+             float d = ctx.getResources().getDisplayMetrics().density;
+-            setPadding(0, 0, Math.round(64 * d), 0);                  // справа остаётся место шестерёнке
+             row = new LinearLayout(ctx);
+             row.setOrientation(LinearLayout.HORIZONTAL);
+             addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+@@ -3471,6 +3361,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+                         else if (m == 1) count = plCount(PL_LATER);
+                         else if (m == 2) count = plCount(PL_FAV);
+                         else if (m == 4) count = YtAudioQueue.get(ctx).snapshot().size();
++                        else if (m == 5) count = trashCount();
+                         else if (v != null) count = v.videoIdx().size();
+                     } catch (Throwable e) { }
+                     String g = firstToken(BAR_LISTS[Math.max(0, Math.min(BAR_LISTS.length - 1, m))]);
+@@ -4078,10 +3969,36 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         /** Номера готовых видео в tracks (в порядке списка); они же остаются и в общем списке. */
+         private List<Integer> videoIdx() {
+             List<Integer> r = new ArrayList<Integer>();
+-            for (int i = 0; i < tracks.size(); i++) if (tracks.get(i).video) r.add(Integer.valueOf(i));
++            for (int i = 0; i < tracks.size(); i++) if (tracks.get(i).video && !isTrashed(tracks.get(i))) r.add(Integer.valueOf(i));
+             return r;
+         }
+ 
++        /** Список «🗑 Удалённые»: тап играет, «↩» возвращает файл на место, «🗑» удаляет насовсем. */
++        private void buildTrashRows(final Context ctx) {
++            List<Integer> ti = trashIdx();
++            trackHead.setText("🗑 " + ti.size());
++            List<View> tiles = new ArrayList<View>();
++            for (int k = 0; k < ti.size(); k++) {
++                final int idx = ti.get(k).intValue();
++                final Track tr = tracks.get(idx);
++                tiles.add(buildTile(ctx, tr, tr.title, new Runnable() {
++                    @Override public void run() {
++                        if (tr.video) playVideo(getContext(), tr); else playFromTrash(idx);
++                    }
++                }, new String[]{"↩", "🗑"}, new Runnable[]{
++                        new Runnable() {
++                            @Override public void run() {
++                                restoreTrashed(tr);
++                                buildTrackRows();
++                            }
++                        },
++                        new Runnable() {
++                            @Override public void run() { askDelete(getContext(), idx); }
++                        }}, null));
++            }
++            fillTiles(ctx, tiles);
++        }
++
+         /** Список «🎬 Видео»: тап по плитке играет видео из файла (аудио ставится на паузу), «🗑» удаляет файл. */
+         private void buildVideoRows(final Context ctx) {
+             List<Integer> vi = videoIdx();
+@@ -4117,6 +4034,11 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+                 buildVideoRows(ctx);
+                 return;
+             }
++            if (listMode == 5) {
++                markedCur = -2;
++                buildTrashRows(ctx);
++                return;
++            }
+             if (listMode != 0) {
+                 markedCur = -2;
+                 buildPlaylistRows(ctx);
+diff --git a/modules/Browser.java b/modules/Browser.java
+index 0ca866f..e9c84db 100644
+--- a/modules/Browser.java
++++ b/modules/Browser.java
+@@ -1567,10 +1567,17 @@ public class Browser implements IPlugin, ISettingsProvider {
+                     wantPanel = false;
+                     closeLayer(false);                  // открытая панель вкладок или меню не должны закрывать новую страницу
+                     int pr = in.getIntExtra("profile", 0);
+-                    if (pr == -2) pr = sp.getInt("last_profile", 0);      // -2: профиль, выбранный последним (ссылки из Аудиоплеера)
+-                    else if (pr < 0) pr = cur != null ? cur.profile : 0;
+-                    if (pr != 0 && !Profiles.supported()) pr = 0;      // -1: в профиле активной вкладки (так открывает ссылки Аудиоплеер)
+-                    newTab(norm, pr, null, true);
++                    if (pr == -3) {                      // -3: сначала выбор профиля, потом страница открывается в выбранном (меню ссылки Аудиоплеера)
++                        final String fnorm = norm;
++                        chooseProfile("Открыть в профиле", new Pick() {
++                            @Override public void on(int idx) { newTab(fnorm, idx, null, true); }
++                        });
++                    } else {
++                        if (pr == -2) pr = sp.getInt("last_profile", 0);      // -2: профиль, выбранный последним
++                        else if (pr < 0) pr = cur != null ? cur.profile : 0;  // -1: в профиле активной вкладки
++                        if (pr != 0 && !Profiles.supported()) pr = 0;
++                        newTab(norm, pr, null, true);
++                    }
+                 }
+             } else if (sp.getBoolean("open_tabs_first", true)) {
+                 wantPanel = true;
+diff --git a/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt b/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt
+--- a/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt
++++ b/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt
+@@ -107,19 +107,21 @@ class ModuleViewActivity : Activity() {
+         val bar: View? = try { (plugin as? IMainBarProvider)?.createBottomBar(this) } catch (e: Throwable) { null }
+         if (bar != null) {
+-            // список на всё окно, под ним нижняя панель модуля; шестерёнка в её правом углу
+-            val col = LinearLayout(this)
+-            col.orientation = LinearLayout.VERTICAL
+-            col.setBackgroundColor(Color.BLACK)
+-            col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+-            val row = LinearLayout(this)
+-            row.orientation = LinearLayout.HORIZONTAL
+-            row.gravity = Gravity.CENTER_VERTICAL
+-            row.setBackgroundColor(Color.BLACK)
+-            row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
+-            row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
+-                setMargins((4 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
+-            })
+-            col.addView(row, LinearLayout.LayoutParams(-1, -2))
+-            setContentView(col)
++            // список на всё окно, нижняя панель модуля лежит поверх него и прозрачна: ролики видны под ней, пока прокручиваются;
++            // шестерёнка в правом углу панели
++            val root = FrameLayout(this)
++            root.setBackgroundColor(Color.BLACK)
++            root.addView(body, FrameLayout.LayoutParams(-1, -1))
++            val row = LinearLayout(this)
++            row.orientation = LinearLayout.HORIZONTAL
++            row.gravity = Gravity.CENTER_VERTICAL
++            row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
++            row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
++                setMargins((4 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
++            })
++            root.addView(row, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
++            // последний ряд списка можно прокрутить выше панели
++            (body as? android.view.ViewGroup)?.clipToPadding = false
++            body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, (72 * d).toInt())
++            setContentView(root)
+         } else {
+             // список на всё окно; шестерёнка не занимает полосу, а лежит в нижнем углу поверх списка
