@@ -1567,7 +1567,9 @@ public class Browser implements IPlugin, ISettingsProvider {
                     wantPanel = false;
                     closeLayer(false);                  // открытая панель вкладок или меню не должны закрывать новую страницу
                     int pr = in.getIntExtra("profile", 0);
-                    if (pr < 0) pr = cur != null ? cur.profile : 0;      // -1: в профиле активной вкладки (так открывает ссылки Аудиоплеер)
+                    if (pr == -2) pr = sp.getInt("last_profile", 0);      // -2: профиль, выбранный последним (ссылки из Аудиоплеера)
+                    else if (pr < 0) pr = cur != null ? cur.profile : 0;
+                    if (pr != 0 && !Profiles.supported()) pr = 0;      // -1: в профиле активной вкладки (так открывает ссылки Аудиоплеер)
                     newTab(norm, pr, null, true);
                 }
             } else if (sp.getBoolean("open_tabs_first", true)) {
@@ -6359,7 +6361,10 @@ public class Browser implements IPlugin, ISettingsProvider {
                 boolean ok = i == 0 || Profiles.supported();
                 oks.add(Boolean.valueOf(ok));
                 actions.add(ok ? new Runnable() {
-                    @Override public void run() { pick.on(idx); }
+                    @Override public void run() {
+                        sp.edit().putInt("last_profile", idx).apply();      // запоминаем для «последнего выбранного профиля»
+                        pick.on(idx);
+                    }
                 } : new Runnable() {
                     @Override public void run() { toast(Profiles.status()); }
                 });
