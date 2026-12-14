@@ -1,0 +1,3 @@
+Checking ci/patches/0010-player-bar-undo-bookmark.patch
+error: patch failed: modules/JoysticksModule.java:126
+error: modules/JoysticksModule.java: patch does not apply
