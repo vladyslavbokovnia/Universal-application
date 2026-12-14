@@ -1,0 +1,276 @@
+diff --git a/modules/JoysticksModule.java b/modules/JoysticksModule.java
+index a4b264c..5d25463 100644
+--- a/modules/JoysticksModule.java
++++ b/modules/JoysticksModule.java
+@@ -113,7 +113,6 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+ 
+     /** id функции, подпись (эмодзи в начале рисуется на схеме). "ap:<id>" — команда модуля «Аудиоплеер». */
+     private static final String[][] FNS = {
+-            {"linux_mode", "🐧 Режим Linux: вкл/выкл (все кнопки идут в Linux)"},
+             {"play_pause", "⏯ Пауза / воспроизведение"}, {"next", "⏭ Следующий трек"},
+             {"prev", "⏮ Предыдущий трек"}, {"ff", "⏩ Перемотка вперёд"}, {"rw", "⏪ Перемотка назад"},
+             {"vol_up", "🔊 Громкость +"}, {"vol_down", "🔉 Громкость −"},
+@@ -135,7 +134,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+             {"power", "⏻ Меню питания"}, {"flashlight", "🔦 Фонарик"},
+             {"swipe_up", "⬆️ Прокрутка вниз (свайп вверх)"}, {"swipe_down", "⬇️ Прокрутка вверх (свайп вниз)"},
+             {"profile_next", "🔁 Профиль: следующий"}, {"profile_1", "1️⃣ Профиль 1"}, {"profile_2", "2️⃣ Профиль 2"},
+-            {"profile_3", "3️⃣ Профиль 3"}, {"profile_auto", "🅰️ Профиль: автоматически"},
++            {"profile_3", "3️⃣ Профиль 3"}, {"profile_linux", "🐧 Режим Linux (все кнопки в Linux)"}, {"profile_auto", "🅰️ Профиль: автоматически"},
+     };
+     // Действий будильника (отложить, выключить) здесь нет: они назначаются отдельно, «при звонке» (CTXS), на ту же кнопку,
+     // что и функция плеера, и не отнимают её.
+@@ -146,7 +145,10 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+ 
+     // ------------------------------------------------------------------ геймпад: схема, профили, действия по умолчанию
+ 
+-    private static final int PROFILES = 4;                 // 0 основной, 1..3 для выбранных приложений
++    private static final int APP_PROFILES = 4;             // 0 основной, 1..3 для выбранных приложений
++    private static final int PROF_LINUX = 4;               // «Linux»: все кнопки идут в Linux, назначенная в этом профиле кнопка перекрывает
++    private static final int PROFILES = 5;                 // профили, которые выбираются кнопкой (0..4)
++    private static final int PROF_ALARM = 5;               // «Будильник»: включается сам, пока звонит; здесь только правка его таблицы
+     private static final int CH_SERVICE = 0, CH_MOTION = 2, CH_EVDEV = 3;   // каналы ввода (номер бита): служба, оси службы, getevent
+ 
+     /** Кнопки геймпада на схеме: имя, подпись, x, y, радиус, цвет (0 серый, 1 зелёный, 2 красный, 3 синий, 4 жёлтый); поле 1000 × 1250. */
+@@ -1269,8 +1271,14 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+     /**
+      * Функция кнопки в профиле [prof]. Профили общие для геймпада и пульта. В профиле 1..3 незаданное берётся
+      * из основного, явное «none» значит «не назначено»; в основном профиле у геймпада действует умолчание GDEF, пока нет своего значения.
++     * Профиль «Режим Linux»: всё, что не назначено в нём самом, уходит в Linux (поэтому в нём стоит назначить кнопку выхода: «Профиль: …»).
+      */
+     private String resolve(String sig, String g, int prof) {
++        if (prof == PROF_LINUX) {                       // всё в Linux, если в этом профиле кнопке не назначено своё
++            String own = bound.get(sig + "#" + g + "@" + prof);
++            if (own != null) return "none".equals(own) ? null : own;
++            return "linux";
++        }
+         if (prof > 0) {
+             String v = bound.get(sig + "#" + g + "@" + prof);
+             if (v != null) return "none".equals(v) ? null : v;
+@@ -1336,7 +1344,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+     }
+ 
+     private static int profileFor(SharedPreferences p, String pkg) {
+-        for (int n = 1; n < PROFILES; n++) {
++        for (int n = 1; n < APP_PROFILES; n++) {
+             String csv = profileApps(p, n);
+             if (csv.length() == 0) continue;
+             for (String x : csv.split("[,; \\n]+")) if (x.equals(pkg)) return n;
+@@ -1344,14 +1352,15 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+         return 0;
+     }
+ 
+-    private static String profName(int n) { return n == 0 ? "Основной" : "Профиль " + n; }
++    private static String profName(int n) { return n == 0 ? "Основной" : n == PROF_LINUX ? "Режим Linux" : n == PROF_ALARM ? "Будильник" : "Профиль " + n; }
+ 
+-    /** Действующий профиль геймпада: ручной выбор, затем приложение с медиасессией, затем приложение в окне; иначе основной. */
++    /** Действующий профиль (общий для геймпада и пульта): ручной выбор, затем Linux (если скрипт подключён и это разрешено), затем приложение с медиасессией, затем приложение в окне; иначе основной. Будильник включается отдельно (activeCtx). */
+     private int curProfile() {
+         SharedPreferences p = prefs;
+         if (p == null) return 0;
+         int manual = p.getInt("manual_profile", 0);
+         if (manual >= 1 && manual < PROFILES) return manual;
++        if (p.getBoolean("linux_auto", false) && !linuxClients.isEmpty()) return PROF_LINUX;
+         String[] cands = {mediaOwner(), foreground()};
+         for (String pkg : cands) {
+             if (pkg == null) continue;
+@@ -1361,21 +1370,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+         return 0;
+     }
+ 
+-    /** Режим Linux: все кнопки геймпада и пульта (одно, двойное, долгое) идут в Linux. Включается вручную или пока скрипт в Linux подключён. */
++    /** Профиль «Режим Linux» действует сейчас (будильник, пока звонит, главнее). */
+     private boolean linuxMode() {
+-        SharedPreferences p = prefs;
+-        if (p == null) return false;
+-        if (p.getBoolean("linux_mode", false)) return true;
+-        return p.getBoolean("linux_auto", false) && !linuxClients.isEmpty();
+-    }
+-
+-    private void toggleLinuxMode() {
+-        SharedPreferences p = prefs;
+-        if (p == null) return;
+-        boolean on = !p.getBoolean("linux_mode", false);
+-        p.edit().putBoolean("linux_mode", on).apply();
+-        beep(on ? 2 : 1);
+-        toast(on ? "Режим Linux включён: все кнопки идут в Linux" : "Режим Linux выключен");
++        return activeCtx() == null && curProfile() == PROF_LINUX;
+     }
+ 
+     private void setManualProfile(String a) {
+@@ -1385,6 +1382,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+         int next;
+         if (a.equals("profile_next")) next = cur >= PROFILES - 1 ? 0 : cur + 1;
+         else if (a.equals("profile_auto")) next = 0;
++        else if (a.equals("profile_linux")) next = PROF_LINUX;
+         else next = a.charAt(8) - '0';
+         if (next < 0 || next >= PROFILES) next = 0;
+         p.edit().putInt("manual_profile", next).apply();
+@@ -1730,7 +1728,6 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+     /** Назначено ли действие на этот тип нажатия: в режиме активной программы — по её таблице (действие по умолчанию не считается). */
+     private boolean has(String sig, String g) {
+         Ctx cx = activeCtx();
+-        if (cx == null && linuxMode()) return true;      // в режиме Linux у каждой кнопки есть все три нажатия
+         return cx != null ? ctxBound.containsKey(cx.id + "#" + sig + "#" + g) : resolve(sig, g, curProfile()) != null;
+     }
+ 
+@@ -1876,12 +1873,17 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+      * («при звонке»), а одиночное нажатие без назначения выполняет действие по умолчанию (у будильника «отложить»);
+      * обычные функции кнопок в это время не выполняются.
+      */
++    /** Функция для показа на схеме: у профиля «Будильник» — его таблица, у остальных обычное разрешение. */
++    private String shownFn(String sig, String g, int pf) {
++        if (pf != PROF_ALARM) return resolve(sig, g, pf);
++        if (CTXS.length == 0) return null;
++        Ctx cx = CTXS[0];
++        String f = ctxBound.get(cx.id + "#" + sig + "#" + g);
++        return f == null && "S".equals(g) ? cx.fallback : f;
++    }
++
+     private String fnFor(String sig, String g) {
+         Ctx cx = activeCtx();
+-        if (cx == null && linuxMode()) {                // режим Linux: всё в Linux, кроме самой кнопки выключения режима
+-            String own = resolve(sig, g, curProfile());
+-            return "linux_mode".equals(own) ? own : "linux";
+-        }
+         if (cx == null) return resolve(sig, g, curProfile());
+         String f = ctxBound.get(cx.id + "#" + sig + "#" + g);
+         return f == null && "S".equals(g) ? cx.fallback : f;
+@@ -2111,7 +2113,6 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+             return;
+         }
+         if ("dial".equals(fn)) { toggleDial(); return; }
+-        if ("linux_mode".equals(fn)) { toggleLinuxMode(); return; }
+         if (fn.startsWith("bmf:")) { runFolder(fn.substring(4)); return; }
+         if (fn.startsWith("alarm_")) { runAlarm(fn.substring(6)); return; }
+         if (fn.startsWith("app:")) { launchApp(fn.substring(4)); return; }
+@@ -2287,8 +2288,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+         l.add(SettingItem.toggle("direct_control", "🎯 Команды прямо плееру", "Пауза, треки и перемотка идут медиасессии плеера, а не медиаклавишей (нужен доступ к уведомлениям)", true));
+         l.add(SettingItem.toggle("axes_service", "🕹 Оси через службу (Android 14+)", "Стики, курки и крестовина через службу специальных возможностей; перехваченные оси другим приложениям не доходят", true));
+         l.add(SettingItem.toggle("linux_bridge", "🐧 Мост в Linux", "Сервер 127.0.0.1:8765 для действия «→ Linux»; порт должен быть свободен (старый модуль «Геймпад» выключить)", true));
+-        l.add(SettingItem.toggle("linux_mode", "🐧 Режим Linux", "Все кнопки геймпада и пульта (одно, двойное, долгое нажатие) идут в Linux, на Android не действуют. Выключить можно и кнопкой с действием «Режим Linux: вкл/выкл»", false));
+-        l.add(SettingItem.toggle("linux_auto", "🐧 Режим Linux, пока скрипт подключён", "Режим включается сам, когда скрипт в Linux подключился к мосту, и выключается, когда он отключился", false));
++        l.add(SettingItem.toggle("linux_auto", "🐧 Режим Linux сам, пока скрипт подключён", "Профиль «Режим Linux» включается сам, когда скрипт в Linux подключился к мосту, и выключается, когда он отключился. Вручную: кнопкой с действием «Режим Linux» или в экране модуля", false));
+         l.add(SettingItem.action("grant_notifications", "🔔 Доступ к уведомлениям", "Открывает настройки: он нужен для команд медиасессии и выбора профиля по плееру"));
+         l.add(SettingItem.section("🎛 Пульт"));
+         l.add(SettingItem.toggle("grab", "🛡 Забирать пульт у Android", "Пока включено, Android не получает события пульта (указка и клавиши не дёргают экран), их читает только модуль. Нужен Shizuku. Выключено — как раньше", false));
+@@ -2389,8 +2389,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+             + "1. Один раз поставьте пакеты: pacman -S --needed python tk curl (с sudo, если вы не root).\n"
+             + "2. Нажмите кнопку ниже и вставьте скопированную команду в терминал Linux: она скачает скрипт с GitHub и откроет окно со схемой кнопок. "
+             + "Та же команда обновляет скрипт.\n"
+-            + "3. Включите «🐧 Режим Linux» в настройках модуля (или кнопкой с действием «Режим Linux: вкл/выкл»): "
+-            + "все кнопки геймпада и пульта пойдут в Linux. Можно включить автоматический режим, пока скрипт подключён.\n"
++            + "3. Включите профиль «Режим Linux»: кнопкой с действием «Режим Linux», кнопкой «Включить этот профиль сейчас» на его вкладке ниже "
++            + "или автоматически, пока скрипт подключён (настройка модуля). Все кнопки геймпада и пульта пойдут в Linux. "
++            + "Чтобы выйти кнопкой, назначьте в этом профиле какой-нибудь кнопке действие «Профиль: …».\n"
+             + "4. В окне Linux нажмите кнопку на схеме и назначьте команды на одно, двойное и долгое нажатие. "
+             + "Кнопку пульта сначала нажмите на пульте, потом коснитесь её места на схеме.\n"
+             + "Без окна (только выполнять команды): python3 ~/.local/bin/joysticks-arch.py --daemon &\n\n";
+@@ -2587,12 +2588,11 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+ 
+         private void refreshStatus() {
+             StringBuilder sb = new StringBuilder("Shizuku: " + readerState);
+-            if (linuxMode()) sb.append("\nРежим Linux включён: все кнопки идут в Linux");
+             if (grabOn()) sb.append("\nЗахват пульта: ").append(grabState);
+             SharedPreferences p = prefs;
+             int cp = curProfile();
+             int manual = p == null ? 0 : p.getInt("manual_profile", 0);
+-            sb.append("\nПрофиль сейчас (общий для геймпада и пульта): ").append(profName(cp)).append(manual != 0 ? " (выбран вручную)" : " (автоматически)");
++            sb.append("\nПрофиль сейчас (общий для геймпада и пульта): ").append(activeCtx() != null ? "Будильник (звонит)" : profName(cp)).append(manual != 0 ? " (выбран вручную)" : " (автоматически)");
+             if (tab == 1 && pending != null) sb.append("\nНажата: ").append(describe(pending)).append(". Коснитесь на схеме, какая это кнопка.");
+             else if (current == null) sb.append(tab == 0 ? "\nНажмите кнопку на геймпаде или на схеме, и откроются её действия." : "\nНажмите кнопку на пульте, и откроются её действия.");
+             sb.append("\nДействия при открытом экране не выполняются.");
+@@ -2633,9 +2633,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+             final Context c = getContext();
+             LinearLayout r = new LinearLayout(c);
+             r.setOrientation(HORIZONTAL);
+-            for (int n = 0; n < PROFILES; n++) {
++            for (int n = 0; n <= PROF_ALARM; n++) {
+                 final int pn = n;
+-                TextView t = tv(c, n == 0 ? "Основной" : "Профиль " + n, 15f, Color.WHITE);
++                TextView t = tv(c, n == 0 ? "Осн." : n == PROF_LINUX ? "🐧" : n == PROF_ALARM ? "⏰" : "П" + n, 15f, Color.WHITE);
+                 t.setGravity(Gravity.CENTER);
+                 t.setPadding(dp(c, 4), dp(c, 12), dp(c, 4), dp(c, 12));
+                 t.setBackgroundColor(n == prof ? Color.rgb(70, 70, 70) : Color.rgb(30, 30, 30));
+@@ -2645,7 +2645,10 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+                 r.addView(t, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+             }
+             profBox.addView(r, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+-            if (tab == 0) {                      // перехват службой относится только к геймпаду
++            TextView nm = tv(c, "Профиль: " + profName(prof), 13f, Color.LTGRAY);
++            nm.setPadding(dp(c, 16), dp(c, 6), dp(c, 16), dp(c, 2));
++            profBox.addView(nm);
++            if (tab == 0 && prof != PROF_ALARM) {   // перехват службой относится только к геймпаду
+                 boolean ic = prefs.getBoolean("intercept_" + prof, true);
+                 rowIn(profBox, ic ? "🛡" : "○", "Перехват кнопок службой: " + (ic ? "включён" : "выключен"), new OnClickListener() {
+                     @Override public void onClick(View v) {
+@@ -2654,7 +2657,32 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+                     }
+                 });
+             }
+-            if (prof >= 1) {
++            if (prof >= 1 && prof != PROF_ALARM) {
++                final int man = prefs.getInt("manual_profile", 0);
++                if (man != prof) {
++                    rowIn(profBox, "▶", "Включить этот профиль сейчас", new OnClickListener() {
++                        @Override public void onClick(View v) { prefs.edit().putInt("manual_profile", prof).apply(); rebuildProf(); refreshStatus(); }
++                    });
++                }
++                if (man != 0) {
++                    rowIn(profBox, "🅰️", "Вернуть автоматический выбор профиля", new OnClickListener() {
++                        @Override public void onClick(View v) { prefs.edit().putInt("manual_profile", 0).apply(); rebuildProf(); refreshStatus(); }
++                    });
++                }
++            }
++            if (prof == PROF_LINUX) {
++                boolean la = prefs.getBoolean("linux_auto", false);
++                rowIn(profBox, la ? "✓" : "○", "Включать сам, пока скрипт в Linux подключён: " + (la ? "да" : "нет"), new OnClickListener() {
++                    @Override public void onClick(View v) {
++                        prefs.edit().putBoolean("linux_auto", !prefs.getBoolean("linux_auto", false)).apply();
++                        rebuildProf();
++                        refreshStatus();
++                    }
++                });
++            } else if (prof == PROF_ALARM) {
++                rowIn(profBox, "⏰", "Включается сам, пока звонит будильник; главнее остальных профилей", null);
++            }
++            if (prof >= 1 && prof < APP_PROFILES) {
+                 String csv = profileApps(prefs, prof);
+                 int cnt = 0;
+                 for (String s : csv.split("[,; \\n]+")) if (s.length() > 0) cnt++;
+@@ -2722,11 +2750,11 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+                 fn = resolve(sig, G[i], prof);
+                 boolean own = bound.containsKey(sig + "#" + actKey(sig, i));
+                 shown = fn == null ? "не назначено" : lbl(fn);
+-                if (prof > 0 && !own) shown = "как в основном: " + shown;
+-                row(fn == null ? "○" : fnEmoji(fn), G_NAME[i] + ": " + shown,
++                if (prof > 0 && !own) shown = (prof == PROF_LINUX ? "по умолчанию: " : "как в основном: ") + shown;
++                if (prof != PROF_ALARM) row(fn == null ? "○" : fnEmoji(fn), G_NAME[i] + ": " + shown,
+                         new OnClickListener() { @Override public void onClick(View v) { choose(sig, gi, null); } });
+             }
+-            for (final Ctx cx : CTXS) {
++            for (final Ctx cx : (prof == PROF_ALARM ? CTXS : new Ctx[0])) {
+                 row(null, cx.label + " — что делает эта кнопка:", null);
+                 for (int i = 0; i < 3; i++) {
+                     final int gi = i;
+@@ -2752,7 +2780,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+             final String marked = raw != null ? raw : (g && prof > 0 ? null : eff);
+             row(null, (cx == null ? "" : cx.label + " · ") + G_NAME[gi] + (g ? " · " + profName(prof) : "") + ":", null);
+             if (g && prof > 0) {
+-                row(null, (raw == null ? "✓ " : "") + "↩ Как в основном профиле", new OnClickListener() {
++                row(null, (raw == null ? "✓ " : "") + (prof == PROF_LINUX ? "↩ По умолчанию (в Linux)" : "↩ Как в основном профиле"), new OnClickListener() {
+                     @Override public void onClick(View v) { setAct(sig, key, null); edit(sig); }
+                 });
+             }
+@@ -2980,9 +3008,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+                     String sf = null, df = null, lf = null;
+                     if (s.sig != null) {
+                         int pf = prof;
+-                        sf = resolve(s.sig, "S", pf);
+-                        df = resolve(s.sig, "D", pf);
+-                        lf = resolve(s.sig, "L", pf);
++                        sf = shownFn(s.sig, "S", pf);
++                        df = shownFn(s.sig, "D", pf);
++                        lf = shownFn(s.sig, "L", pf);
+                     }
+                     boolean any = s.sig != null;
+                     p.setStyle(Paint.Style.FILL);
