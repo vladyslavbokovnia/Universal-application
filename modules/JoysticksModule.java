@@ -2380,21 +2380,21 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         return t;
     }
 
-    /** Одна команда для Linux (Arch): скачать скрипт с GitHub и запустить окно со схемой кнопок. Сам скрипт лежит в репозитории: linux/joysticks-arch.py. */
+    /** Одна команда для Linux (Arch): скачать скрипт с GitHub и установить приложение joysticks в лаунчер. Файлы лежат в репозитории: linux/. */
     private static final String LINUX_INSTALL_CMD = "mkdir -p ~/.local/bin && curl -fsSL "
             + "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/main/linux/joysticks-arch.py "
             + "-o ~/.local/bin/joysticks-arch.py && python3 ~/.local/bin/joysticks-arch.py";
 
     private static final String LINUX_HELP = "Как подключить Linux (Arch):\n"
-            + "1. Один раз поставьте пакеты: pacman -S --needed python tk curl (с sudo, если вы не root).\n"
-            + "2. Нажмите кнопку ниже и вставьте скопированную команду в терминал Linux: она скачает скрипт с GitHub и откроет окно со схемой кнопок. "
+            + "1. Один раз поставьте пакеты: pacman -S --needed python curl (с sudo, если вы не root).\n"
+            + "2. Нажмите кнопку ниже и вставьте скопированную команду в терминал Linux: она установит приложение «joysticks» в список приложений лаунчера. "
             + "Та же команда обновляет скрипт.\n"
             + "3. Включите профиль «Режим Linux»: кнопкой с действием «Режим Linux», кнопкой «Включить этот профиль сейчас» на его вкладке ниже "
             + "или автоматически, пока скрипт подключён (настройка модуля). Все кнопки геймпада и пульта пойдут в Linux. "
             + "Чтобы выйти кнопкой, назначьте в этом профиле какой-нибудь кнопке действие «Профиль: …».\n"
-            + "4. В окне Linux нажмите кнопку на схеме и назначьте команды на одно, двойное и долгое нажатие. "
+            + "4. В приложении joysticks нажмите кнопку на схеме и назначьте команды на одно, двойное и долгое нажатие. "
             + "Кнопку пульта сначала нажмите на пульте, потом коснитесь её места на схеме.\n"
-            + "Без окна (только выполнять команды): python3 ~/.local/bin/joysticks-arch.py --daemon &\n\n";
+            + "Без окна (только выполнять команды): python3 ~/.local/bin/joysticks-arch.py --daemon (не закрывайте этот терминал)\n\n";
 
     // ------------------------------------------------------------------ экран настроек: одна схема для геймпада и пульта
 

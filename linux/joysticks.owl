@@ -1,0 +1,178 @@
+app "joysticks" {
+  meta { owl: 12; description: "Кнопки геймпада и пульта из Universal application: назначить команды Linux." }
+  requires { pacman: ["python"] }
+  title: "joysticks"
+  icon: """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+    <rect width="256" height="256" rx="56" fill="#24283B"/>
+    <rect x="34" y="78" width="188" height="108" rx="54" fill="#7AA2F7"/>
+    <rect x="70" y="116" width="52" height="18" rx="5" fill="#1A1B26"/>
+    <rect x="87" y="99" width="18" height="52" rx="5" fill="#1A1B26"/>
+    <circle cx="164" cy="140" r="14" fill="#9ECE6A"/>
+    <circle cx="188" cy="114" r="14" fill="#F7768E"/>
+  </svg>"""
+
+  source joy = stream("python3 -u ~/.local/bin/joysticks-arch.py --stream") json
+  state tab = 0
+  state sel = ""
+  state pending = ""
+  state kind = "press"
+
+  let seq = joy.seq
+  let fieldH = tab == 0 ? (joy.padH ?? 1250) : 1500
+  let items = (tab == 0 ? joy.pad : joy.remote) ?? []
+  let cvW = screenWidth - 24
+  let cvH = sel == "" ? screenHeight - 150 : 280
+  let sc = min(cvW / 1000, cvH / fieldH)
+  let ox = (cvW - 1000 * sc) / 2
+  let oy = (cvH - fieldH * sc) / 2
+  let cmd = get(joy.cmds ?? {}, kind == "press" ? sel : "${sel}:${kind}", "")
+
+  on seq {
+    let n = joy.last.name
+    if startsWith(n, "REMOTE_") {
+      tab = 1
+      if joy.last.bound { sel = n; pending = "" } else { pending = n; sel = "" }
+    } else {
+      tab = 0
+      pending = ""
+      sel = n
+    }
+  }
+
+  component Chip(label, on = false) {
+    Box {
+      padding: [10, 7]
+      radius: 8 * corners
+      background: on ? alpha(accent, 0.35) : surface
+      Text { text: label; style: small }
+    }
+  }
+
+  Column {
+    padding: [12, 0]
+    gap: 6
+
+    Text {
+      text: joy == null ? "запускаю мост…" : pending != "" ? "Нажата ${pending}. Коснитесь на схеме, какая это кнопка." : "${joy.connected ? "подключено" : "нет связи с приложением"}${joy.daemon ? " · демон работает" : ""} · ${join(joy.log, ", ")}"
+      style: small
+      color: pending != "" ? accent : muted
+      maxLines: 2
+    }
+
+    Row {
+      gap: 6
+      Box { onTap: { tab = 0; sel = ""; pending = "" }; Chip { label: "Геймпад"; on: tab == 0 } }
+      Box { onTap: { tab = 1; sel = "" }; Chip { label: "Пульт"; on: tab == 1 } }
+      Box {
+        visible: joy != null && !joy.daemon
+        onTap: run("python3 ~/.local/bin/joysticks-arch.py run ${sh(joy.run ? "off" : "on")}")
+        Chip { label: "выполнять"; on: joy.run == true }
+      }
+      Box {
+        visible: joy != null && !joy.daemon
+        onTap: terminal("python3 ~/.local/bin/joysticks-arch.py --daemon", "joysticks")
+        Chip { label: "демон" }
+      }
+    }
+
+    Canvas {
+      width: cvW
+      height: cvH
+      onTap: {
+        let fx = (x - ox) / sc
+        let fy = (y - oy) / sc
+        let hit = find(items, b => (fx - b.x) * (fx - b.x) + (fy - b.y) * (fy - b.y) <= b.r * b.r * 1.32)
+        if hit != null {
+          if tab == 1 && pending != "" {
+            run("python3 ~/.local/bin/joysticks-arch.py bind ${sh(hit.slot)} ${sh(pending)}")
+            sel = pending
+            pending = ""
+          } else {
+            sel = hit.name
+            pending = ""
+          }
+        }
+      }
+
+      if tab == 1 {
+        rect(ox + 60 * sc, oy + 20 * sc, 880 * sc, 1440 * sc, radius: 420 * sc, fill: surface)
+      }
+      for b in items {
+        let cx = ox + b.x * sc
+        let cy = oy + b.y * sc
+        let r = b.r * sc
+        let picked = b.name != "" && b.name == sel
+        let ring = [muted, green, red, blue, yellow][b.color]
+        circle(cx, cy, r, fill: picked ? alpha(accent, 0.5) : lighter_background)
+        circle(cx, cy, r, stroke: picked ? foreground : b.name == "" ? border : ring, width: picked ? 2.5 : 1.5)
+        text(b.press != "" ? b.press : b.glyph, cx, cy, size: max(8, r * (b.press != "" ? 0.9 : 0.62)), align: center, color: b.press != "" ? foreground : muted, bold: true)
+        if b.double != "" {
+          circle(cx - r * 0.6, cy + r * 0.74, r * 0.42, fill: background)
+          circle(cx - r * 0.6, cy + r * 0.74, r * 0.42, stroke: foreground)
+          text(b.double, cx - r * 0.6, cy + r * 0.74, size: max(6, r * 0.48), align: center)
+        }
+        if b.long != "" {
+          rect(cx + r * 0.18, cy + r * 0.32, r * 0.84, r * 0.84, radius: r * 0.12, fill: background)
+          rect(cx + r * 0.18, cy + r * 0.32, r * 0.84, r * 0.84, radius: r * 0.12, stroke: foreground)
+          text(b.long, cx + r * 0.6, cy + r * 0.74, size: max(6, r * 0.48), align: center)
+        }
+      }
+    }
+
+    if sel != "" {
+      Column {
+        weight: 1
+        scroll: true
+        gap: 8
+
+        Row {
+          Text { text: sel; weight: 1 }
+          Box {
+            visible: tab == 1
+            onTap: { run("python3 ~/.local/bin/joysticks-arch.py unbind ${sh(sel)}"); sel = "" }
+            Chip { label: "отвязать" }
+          }
+          Box { onTap: sel = ""; Chip { label: "✕" } }
+        }
+
+        Row {
+          gap: 6
+          Box { onTap: kind = "press"; Chip { label: "одно"; on: kind == "press" } }
+          Box { onTap: kind = "double"; Chip { label: "двойное"; on: kind == "double" } }
+          Box { onTap: kind = "long"; Chip { label: "долгое"; on: kind == "long" } }
+        }
+
+        Input {
+          text: cmd
+          placeholder: "своя команда, Enter — сохранить"
+          font: mono
+          onSubmit: run("python3 ~/.local/bin/joysticks-arch.py set ${sh(sel)} ${sh(kind)} ${sh(value)}")
+        }
+
+        Row {
+          gap: 6
+          Box {
+            visible: cmd != ""
+            onTap: run("bash -c ${sh(cmd)}")
+            Chip { label: "тест" }
+          }
+          Box {
+            visible: cmd != ""
+            onTap: run("python3 ~/.local/bin/joysticks-arch.py set ${sh(sel)} ${sh(kind)} ''")
+            Chip { label: "убрать" }
+          }
+        }
+
+        Flow {
+          gap: 6
+          for p in joy.presets ?? [] {
+            Box {
+              onTap: run("python3 ~/.local/bin/joysticks-arch.py set ${sh(sel)} ${sh(kind)} ${sh(p.cmd)}")
+              Chip { label: p.label; on: cmd == p.cmd }
+            }
+          }
+        }
+      }
+    }
+  }
+}
