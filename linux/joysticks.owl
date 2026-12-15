@@ -40,11 +40,12 @@ app "joysticks" {
   }
 
   component Chip(label, on = false) {
-    Box {
+    Text {
+      text: label
+      style: small
       padding: [10, 7]
       radius: 8 * corners
       background: on ? alpha(accent, 0.35) : surface
-      Text { text: label; style: small }
     }
   }
 
@@ -61,14 +62,14 @@ app "joysticks" {
 
     Row {
       gap: 6
-      Box { onTap: { tab = 0; sel = ""; pending = "" }; Chip { label: "Геймпад"; on: tab == 0 } }
-      Box { onTap: { tab = 1; sel = "" }; Chip { label: "Пульт"; on: tab == 1 } }
-      Box {
+      Column { onTap: { tab = 0; sel = ""; pending = "" }; Chip { label: "Геймпад"; on: tab == 0 } }
+      Column { onTap: { tab = 1; sel = "" }; Chip { label: "Пульт"; on: tab == 1 } }
+      Column {
         visible: joy != null && !joy.daemon
         onTap: run("python3 ~/.local/bin/joysticks-arch.py run ${sh(joy.run ? "off" : "on")}")
         Chip { label: "выполнять"; on: joy.run == true }
       }
-      Box {
+      Column {
         visible: joy != null && !joy.daemon
         onTap: terminal("python3 ~/.local/bin/joysticks-arch.py --daemon", "joysticks")
         Chip { label: "демон" }
@@ -127,19 +128,19 @@ app "joysticks" {
 
         Row {
           Text { text: sel; weight: 1 }
-          Box {
+          Column {
             visible: tab == 1
             onTap: { run("python3 ~/.local/bin/joysticks-arch.py unbind ${sh(sel)}"); sel = "" }
             Chip { label: "отвязать" }
           }
-          Box { onTap: sel = ""; Chip { label: "✕" } }
+          Column { onTap: sel = ""; Chip { label: "✕" } }
         }
 
         Row {
           gap: 6
-          Box { onTap: kind = "press"; Chip { label: "одно"; on: kind == "press" } }
-          Box { onTap: kind = "double"; Chip { label: "двойное"; on: kind == "double" } }
-          Box { onTap: kind = "long"; Chip { label: "долгое"; on: kind == "long" } }
+          Column { onTap: kind = "press"; Chip { label: "одно"; on: kind == "press" } }
+          Column { onTap: kind = "double"; Chip { label: "двойное"; on: kind == "double" } }
+          Column { onTap: kind = "long"; Chip { label: "долгое"; on: kind == "long" } }
         }
 
         Input {
@@ -151,12 +152,12 @@ app "joysticks" {
 
         Row {
           gap: 6
-          Box {
+          Column {
             visible: cmd != ""
             onTap: run("bash -c ${sh(cmd)}")
             Chip { label: "тест" }
           }
-          Box {
+          Column {
             visible: cmd != ""
             onTap: run("python3 ~/.local/bin/joysticks-arch.py set ${sh(sel)} ${sh(kind)} ''")
             Chip { label: "убрать" }
@@ -166,7 +167,7 @@ app "joysticks" {
         Flow {
           gap: 6
           for p in joy.presets ?? [] {
-            Box {
+            Column {
               onTap: run("python3 ~/.local/bin/joysticks-arch.py set ${sh(sel)} ${sh(kind)} ${sh(p.cmd)}")
               Chip { label: p.label; on: cmd == p.cmd }
             }
