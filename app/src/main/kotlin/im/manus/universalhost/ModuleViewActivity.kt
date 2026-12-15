@@ -73,9 +73,13 @@ class ModuleViewActivity : Activity() {
             val gear = FrameLayout(this)
             val ring = GradientDrawable()
             ring.shape = GradientDrawable.OVAL
-            ring.setColor(0xCC000000.toInt())
+            ring.setColor(Color.TRANSPARENT)                      // шестерёнка прозрачная: ролики видны под ней
             ring.setStroke((1 * d).toInt().coerceAtLeast(1), Color.WHITE)
-            gear.background = ring
+            val halo = GradientDrawable()
+            halo.shape = GradientDrawable.OVAL
+            halo.setColor(Color.TRANSPARENT)
+            halo.setStroke((3 * d).toInt(), Color.BLACK)
+            gear.background = android.graphics.drawable.LayerDrawable(arrayOf(halo, ring))
             gear.contentDescription = "Настройки модуля"
             gear.setOnClickListener { openSettings() }       // для спецвозможностей (клик без касания)
             var downX = 0f

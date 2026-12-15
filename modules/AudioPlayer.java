@@ -3232,6 +3232,19 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
         if (!shown) toast("Не удалось показать выбор");
     }
 
+    /** Тонкая рамка без заливки: светлая линия с тёмной окантовкой, видна и на светлом, и на тёмном фоне. */
+    private static android.graphics.drawable.Drawable frame(Context ctx, int color, int widthDp) {
+        android.graphics.drawable.GradientDrawable halo = new android.graphics.drawable.GradientDrawable();
+        halo.setColor(0x00000000);
+        halo.setStroke(dp(ctx, widthDp + 2), 0xFF000000);
+        halo.setCornerRadius(dp(ctx, 8));
+        android.graphics.drawable.GradientDrawable line = new android.graphics.drawable.GradientDrawable();
+        line.setColor(0x00000000);
+        line.setStroke(dp(ctx, widthDp), color);
+        line.setCornerRadius(dp(ctx, 8));
+        return new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{halo, line});
+    }
+
     /** Подпись с тёмным ореолом: кнопки без фона читаются и на светлом, и на тёмном. */
     static class GlowText extends TextView {
         GlowText(Context c) { super(c); }
@@ -3298,6 +3311,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             add.setText("⊕");
             add.setTextSize(22);
             add.setTextColor(0xFFCCCCCC);
+            add.setBackground(frame(ctx, 0xFF888888, 1));
             add.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) { barAdd(ctx); }
             });
@@ -3340,7 +3354,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                 t.setText(text);
                 t.setTextSize(id.length() == 0 ? 20 : 22);
                 t.setTextColor(id.length() == 0 ? 0xFFCCCCCC : 0xFFFFFFFF);
-                t.setBackground(null);                                // фона нет: включённое видно жирным и подчёркиванием
+                t.setBackground(frame(ctx, id.length() == 0 ? 0xFF888888 : 0xFFFFFFFF, on ? 2 : 1));   // тонкая рамка без заливки; включённое: рамка толще, жирный и подчёркнутый
                 t.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
                 t.setPaintFlags(on ? (t.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG)
                         : (t.getPaintFlags() & ~android.graphics.Paint.UNDERLINE_TEXT_FLAG));
