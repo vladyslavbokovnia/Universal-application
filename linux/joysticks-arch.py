@@ -33,6 +33,7 @@ PORT = int(os.environ.get("GAMEPAD_BRIDGE_PORT", "8765"))
 CONF = os.environ.get("GAMEPAD_BRIDGE_CONF", os.path.expanduser("~/.config/gamepad-bridge/config"))
 UI = os.path.join(os.path.dirname(CONF), "ui.json")   # привязка кнопок пульта к схеме, лишние кнопки геймпада, галочка «выполнять»
 LOCK = os.path.join(os.path.dirname(CONF), "daemon.lock")
+OWNER = os.path.join(os.path.dirname(CONF), "stream.owner")   # какой --stream сейчас главный
 APP = os.path.expanduser("~/.config/omalauncher/widgets/joysticks.owl")
 APP_URL = os.environ.get("JOYSTICKS_APP_URL",
                          "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/main/linux/joysticks.owl")
@@ -291,11 +292,31 @@ def snapshot(cfg, ui):
                 presets=[dict(label=p[0], cmd=p[2]) for p in PRESETS])
 
 
+def claim_stream():
+    """Записывает себя главным --stream: прежний увидит это, выйдет и тем самым отключится от моста."""
+    token = "%d.%d" % (os.getpid(), time.time_ns())
+    os.makedirs(os.path.dirname(OWNER), exist_ok=True)
+    tmp = "%s.%d.tmp" % (OWNER, os.getpid())
+    with open(tmp, "w") as f:
+        f.write(token)
+    os.replace(tmp, OWNER)
+    return token
+
+
+def replaced(token):
+    try:
+        with open(OWNER) as f:
+            return f.read() != token
+    except OSError:
+        return False
+
+
 def stream():
     """Для OWL: строка JSON при каждом изменении (кнопка, связь, настройки)."""
     events = queue.Queue()
     state = dict(connected=False, seq=0, last=dict(name="", kind="", bound=False), log=[])
     cfg = Config()
+    token = claim_stream()
     Bridge(lambda n, k: events.put((n, k)), lambda ok: state.update(connected=ok)).start()
     shown = None
     while True:
@@ -303,6 +324,8 @@ def stream():
             name, kind = events.get(timeout=0.3)
         except queue.Empty:
             name = None
+        if replaced(token):   # до выполнения команды: одно нажатие не должно сработать дважды
+            os._exit(0)
         cfg.load()
         ui = UiState()
         demon = daemon_running()
