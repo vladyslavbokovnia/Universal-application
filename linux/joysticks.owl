@@ -146,7 +146,6 @@ app "joysticks" {
         Input {
           text: cmd
           placeholder: "своя команда, Enter — сохранить"
-          font: mono
           onSubmit: run("python3 ~/.local/bin/joysticks-arch.py set ${sh(sel)} ${sh(kind)} ${sh(value)}")
         }
 
