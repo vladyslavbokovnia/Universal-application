@@ -14,7 +14,9 @@
 #      Пока профиль включён, ВСЕ кнопки геймпада и пульта идут сюда, на Android не действуют (кроме кнопок, которым назначено своё в этом профиле,
 #      например «Профиль: …» для выхода).
 #   2. В приложении joysticks нажмите кнопку на схеме (или на геймпаде) и назначьте команду на одно, двойное и долгое нажатие.
-#   3. Кнопку пульта сначала нажмите на пульте, потом коснитесь её места на схеме: так она привязывается.
+#   3. Кнопки пульта, привязанные к схеме в приложении, назначаются прямо на схеме (имена REMOTE_up, REMOTE_heart, REMOTE_cam …),
+#      нажимать на пульте не нужно. Если кнопка пульта к схеме не привязана, нажмите её на пульте и коснитесь её места на схеме.
+#   4. Приложение само обновляется при открытии: берёт свежие joysticks.owl и скрипт с GitHub.
 #   Команды лежат в ~/.config/gamepad-bridge/config:  BUTTON_A=notify-send A   BUTTON_A:double=...   BUTTON_A:long=...
 import json
 import fcntl
@@ -37,6 +39,8 @@ OWNER = os.path.join(os.path.dirname(CONF), "stream.owner")   # какой --str
 APP = os.path.expanduser("~/.config/omalauncher/widgets/joysticks.owl")
 APP_URL = os.environ.get("JOYSTICKS_APP_URL",
                          "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/main/linux/joysticks.owl")
+SCRIPT_URL = os.environ.get("JOYSTICKS_SCRIPT_URL", APP_URL.rsplit("/", 1)[0] + "/joysticks-arch.py")
+STAMP = os.path.join(os.path.dirname(CONF), "update.stamp")   # когда скрипт последний раз перезапускал себя после обновления
 
 # Кнопки геймпада: имя, подпись, x, y, радиус, цвет (0 серый, 1 зелёный, 2 красный, 3 синий, 4 жёлтый); поле 1000 x 1250
 PAD_SLOTS = [
@@ -185,6 +189,31 @@ class UiState:
             pass
 
 
+def slot_name(slot):
+    return "REMOTE_" + slot
+
+
+def canon(name, ui):
+    """Кнопка пульта, привязанная к месту на схеме, называется по месту (REMOTE_up); прежнее имя по коду переводится в него."""
+    for slot, bound in ui.slots.items():
+        if bound == name:
+            return slot_name(slot)
+    return name
+
+
+def migrate(cfg, ui):
+    """Команды, назначенные по коду кнопки пульта, переносятся на место схемы, если там ещё ничего нет."""
+    changed = False
+    for slot, bound in ui.slots.items():
+        for kind, _ in KINDS:
+            old, new = cfg.get(bound, kind), cfg.get(slot_name(slot), kind)
+            if old and not new:
+                cfg.cmds[key_of(slot_name(slot), kind)] = old
+                changed = True
+    if changed:
+        cfg.save()
+
+
 def run_cmd(cmd):
     try:
         subprocess.Popen(["bash", "-c", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -262,6 +291,7 @@ def daemon():
 
     def ev(name, kind):
         cfg.load()
+        name = canon(name, UiState())
         cmd = cfg.get(name, kind)
         print(name, kind, "->", cmd or "не назначено", flush=True)
         if cmd:
@@ -287,7 +317,7 @@ def snapshot(cfg, ui):
         pad.append(button(nm, glyph, 110 + (i % 6) * 156, 1340 + (i // 6) * 150, 56))
     n = len(ui.extras)
     return dict(pad=pad, padH=1250 if n == 0 else 1290 + ((n + 5) // 6) * 150,
-                remote=[button(ui.slots.get(s[0]), s[1], s[2], s[3], s[4], slot=s[0]) for s in REMOTE_SLOTS],
+                remote=[button(slot_name(s[0]), s[1], s[2], s[3], s[4], slot=s[0]) for s in REMOTE_SLOTS],
                 cmds=cfg.cmds, run=ui.run,
                 presets=[dict(label=p[0], cmd=p[2]) for p in PRESETS])
 
@@ -311,12 +341,59 @@ def replaced(token):
         return False
 
 
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=15) as r:
+        return r.read()
+
+
+def write_file(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def self_update():
+    """При открытии приложения: свежие joysticks.owl и скрипт с GitHub. Новый скрипт заменяет себя и перезапускается."""
+    try:
+        data = fetch(APP_URL)
+        if data.startswith(b'app "joysticks"'):
+            try:
+                with open(APP, "rb") as f:
+                    old = f.read()
+            except OSError:
+                old = b""
+            if data != old:
+                write_file(APP, data)
+        data = fetch(SCRIPT_URL)
+        path = os.path.realpath(__file__)
+        with open(path, "rb") as f:
+            old = f.read()
+        if data.startswith(b"#!/usr/bin/env python3") and data != old:
+            compile(data, path, "exec")   # битый файл не ставим
+            try:
+                if time.time() - os.path.getmtime(STAMP) < 60:   # не чаще раза в минуту: защита от петли
+                    return
+            except OSError:
+                pass
+            write_file(path, data)
+            os.makedirs(os.path.dirname(STAMP), exist_ok=True)
+            with open(STAMP, "w") as f:
+                f.write(str(time.time()))
+            os.execv(sys.executable, [sys.executable, "-u", path, "--stream"])
+    except Exception:
+        pass
+
+
 def stream():
     """Для OWL: строка JSON при каждом изменении (кнопка, связь, настройки)."""
     events = queue.Queue()
     state = dict(connected=False, seq=0, last=dict(name="", kind="", bound=False), log=[])
     cfg = Config()
+    migrate(cfg, UiState())
     token = claim_stream()
+    threading.Thread(target=self_update, daemon=True).start()
     Bridge(lambda n, k: events.put((n, k)), lambda ok: state.update(connected=ok)).start()
     shown = None
     while True:
@@ -330,6 +407,7 @@ def stream():
         ui = UiState()
         demon = daemon_running()
         if name:
+            name = canon(name, ui)
             remote = name.startswith("REMOTE_")
             pad = [s[0] for s in PAD_SLOTS]
             if not remote and name not in pad and name not in ui.extras and len(ui.extras) < 18:
@@ -337,7 +415,7 @@ def stream():
                 ui.save()
             if ui.run and not demon and cfg.get(name, kind):
                 run_cmd(cfg.get(name, kind))
-            bound = name in ui.slots.values() or any(cfg.get(name, k) for k, _ in KINDS)
+            bound = name in [slot_name(x[0]) for x in REMOTE_SLOTS] or any(cfg.get(name, k) for k, _ in KINDS)
             state.update(seq=state["seq"] + 1, last=dict(name=name, kind=kind, bound=bound),
                          log=(state["log"] + [name + " " + kind])[-4:])
         line = json.dumps(dict(state, daemon=demon, **snapshot(cfg, ui)), ensure_ascii=False)
@@ -376,9 +454,10 @@ def main(argv):
         ui.slots = {k: v for k, v in ui.slots.items() if v != argv[2]}
         ui.slots[argv[1]] = argv[2]
         ui.save()
+        migrate(Config(), ui)
     elif argv[0] == "unbind" and len(argv) == 2:
         ui = UiState()
-        ui.slots = {k: v for k, v in ui.slots.items() if v != argv[1]}
+        ui.slots = {k: v for k, v in ui.slots.items() if v != argv[1] and slot_name(k) != argv[1]}
         ui.save()
     elif argv[0] == "run" and argv[1:] in (["on"], ["off"]):
         ui = UiState()
