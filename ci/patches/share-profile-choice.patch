@@ -1,0 +1,12 @@
+diff --git a/modules/Browser.java b/modules/Browser.java
+index e9c84db..5f756cc 100644
+--- a/modules/Browser.java
++++ b/modules/Browser.java
+@@ -1567,6 +1567,7 @@ public class Browser implements IPlugin, ISettingsProvider {
+                     wantPanel = false;
+                     closeLayer(false);                  // открытая панель вкладок или меню не должны закрывать новую страницу
+                     int pr = in.getIntExtra("profile", 0);
++                    if (!in.hasExtra("profile") && Intent.ACTION_SEND.equals(action)) pr = -3;   // «Поделиться» из других приложений: сначала выбор профиля
+                     if (pr == -3) {                      // -3: сначала выбор профиля, потом страница открывается в выбранном (меню ссылки Аудиоплеера)
+                         final String fnorm = norm;
+                         chooseProfile("Открыть в профиле", new Pick() {
