@@ -1567,7 +1567,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                     wantPanel = false;
                     closeLayer(false);                  // открытая панель вкладок или меню не должны закрывать новую страницу
                     int pr = in.getIntExtra("profile", 0);
-                    if (!in.hasExtra("profile") && Intent.ACTION_SEND.equals(action)) pr = -3;   // «Поделиться» из других приложений: сначала выбор профиля
+                    if (!in.hasExtra("profile") && (Intent.ACTION_SEND.equals(action) || Intent.ACTION_VIEW.equals(action))) pr = -3;   // «Поделиться» и «Открыть с помощью» из других приложений: каждый раз выбор профиля
                     if (pr == -3) {                      // -3: сначала выбор профиля, потом страница открывается в выбранном (меню ссылки Аудиоплеера)
                         final String fnorm = norm;
                         chooseProfile("Открыть в профиле", new Pick() {
