@@ -130,7 +130,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             {"play", "▶ Воспроизведение"}, {"pause", "⏸ Пауза"}, {"stop", "⏹ Стоп"}, {"mute", "🔇 Без звука"},
             {"seek_fwd", "⏭ Перемотка на шаг вперёд (медиасессия)"}, {"seek_back", "⏮ Перемотка на шаг назад (медиасессия)"},
             {"back", "◀️ Назад"}, {"home", "🏠 Домой"}, {"recents", "🗂 Недавние"}, {"notifications", "🔔 Шторка уведомлений"},
-            {"quick_settings", "⚙️ Быстрые настройки"}, {"lock", "🔒 Заблокировать экран"}, {"screenshot", "📸 Скриншот"},
+            {"quick_settings", "⚙️ Быстрые настройки"}, {"lock", "🔒 Экран: выключить / включить"}, {"screenshot", "📸 Скриншот"},
             {"power", "⏻ Меню питания"}, {"flashlight", "🔦 Фонарик"},
             {"swipe_up", "⬆️ Прокрутка вниз (свайп вверх)"}, {"swipe_down", "⬇️ Прокрутка вверх (свайп вниз)"},
             {"profile_next", "🔁 Профиль: следующий"}, {"profile_1", "1️⃣ Профиль 1"}, {"profile_2", "2️⃣ Профиль 2"},
@@ -304,7 +304,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
 
     @Override public String getName() { return NAME; }
-    @Override public int getVersion() { return 1; }
+    @Override public int getVersion() { return 2; }
     @Override public String getDescription() {
         return "Геймпад и пульт в одном модуле: одна схема кнопок, одно/двойное/долгое нажатие, команды плеера через Shizuku при выключенном экране, мост в Linux, профили геймпада";
     }
@@ -1486,6 +1486,21 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         return 1;
     }
 
+    private long screenAt;                             // защита от двойного срабатывания: два нажатия подряд вернули бы экран назад
+
+    /** Экран выключить или включить клавишей питания через Shizuku (служба спецвозможностей умеет только выключать). */
+    private void toggleScreen() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - screenAt < 700) return;
+        screenAt = now;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                if (ShizukuBridge.exec("input keyevent 26").getCode() == 0) return;
+                postMain(new Runnable() { @Override public void run() { toast("Shizuku не выполнил клавишу питания"); } });
+            }
+        }, "Joysticks-screen").start();
+    }
+
     private static boolean isSystemFn(String fn) {
         return "back".equals(fn) || "home".equals(fn) || "recents".equals(fn) || "notifications".equals(fn)
                 || "quick_settings".equals(fn) || "power".equals(fn) || "lock".equals(fn) || "screenshot".equals(fn)
@@ -2122,6 +2137,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         if (fn.startsWith("alarm_")) { runAlarm(fn.substring(6)); return; }
         if (fn.startsWith("app:")) { launchApp(fn.substring(4)); return; }
         if (fn.startsWith("profile_")) { setManualProfile(fn); return; }
+        if ("lock".equals(fn) && ShizukuBridge.hasPermission()) { toggleScreen(); return; }
         try {
             if (isSystemFn(fn)) { runSystem(fn); return; }
             if ("flashlight".equals(fn)) { torch(c); return; }
