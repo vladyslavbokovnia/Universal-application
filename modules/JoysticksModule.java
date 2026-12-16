@@ -304,7 +304,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
 
     @Override public String getName() { return NAME; }
-    @Override public int getVersion() { return 2; }
+    @Override public int getVersion() { return 3; }
     @Override public String getDescription() {
         return "Геймпад и пульт в одном модуле: одна схема кнопок, одно/двойное/долгое нажатие, команды плеера через Shizuku при выключенном экране, мост в Linux, профили геймпада";
     }
@@ -397,7 +397,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
      */
     private void scanExcluded() {
         try {
-            String out = ShizukuBridge.exec("getevent -lp").getOut();
+            String out = ShizukuBridge.exec("getevent -ilp").getOut();
             Set<String> ex = new HashSet<String>(), pads = new HashSet<String>();
             Map<String, Map<String, int[]>> ranges = new HashMap<String, Map<String, int[]>>();
             StringBuilder dump = new StringBuilder(), blk = new StringBuilder();
@@ -408,7 +408,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                 String s = raw.trim();
                 if (s.startsWith("add device")) {
                     if (path != null) {
-                        if (direct || "0019".equals(bus)) ex.add(path);
+                        if (direct || !externalBus(bus)) ex.add(path);
                         else { dump.append(blk).append('\n'); ranges.put(path, rng); if (pad) pads.add(path); }
                     }
                     int i = s.indexOf(": ");
@@ -745,22 +745,31 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     /** Имена устройств по путям из «getevent -lp» (пульт мог переподключиться под другим номером). */
     private void scanNames() {
         try {
-            String out = ShizukuBridge.exec("getevent -lp").getOut();
+            String out = ShizukuBridge.exec("getevent -ilp").getOut();
             Map<String, String> fresh = new HashMap<String, String>();
+            Set<String> ext = new HashSet<String>();
             String path = null;
             for (String raw : out.split("\n")) {
                 String s = raw.trim();
                 if (s.startsWith("add device")) {
                     int i = s.indexOf(": ");
                     path = i > 0 ? s.substring(i + 2).trim() : null;
+                } else if (s.startsWith("bus:") && path != null) {
+                    if (externalBus(s.substring(4).trim())) ext.add(path);
                 } else if (s.startsWith("name:") && path != null) {
                     int a = s.indexOf('"'), b = s.lastIndexOf('"');
                     if (a >= 0 && b > a) fresh.put(path, s.substring(a + 1, b));
                 }
             }
             if (!fresh.isEmpty()) synchronized (devNames) { devNames.clear(); devNames.putAll(fresh); }
+            external = ext;
         } catch (Throwable t) { }
     }
+
+    /** Только внешние устройства (USB, Bluetooth). Кнопки самого телефона захватывать нельзя: пропадает кнопка питания. */
+    private static boolean externalBus(String bus) { return "0003".equals(bus) || "0005".equals(bus); }
+
+    private volatile Set<String> external = new HashSet<String>();
 
     private static void addDev(Set<String> out, String sig) {
         if (sig == null) return;
@@ -779,7 +788,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             for (Map.Entry<String, String> e : devNames.entrySet()) {
                 String path = e.getKey();
                 String nm = e.getValue().replace('|', '/').replace('#', '/');
-                if (!names.contains(nm) || !path.matches("/dev/input/event\\d+") || padPaths.contains(path)) continue;
+                if (!external.contains(path) || !names.contains(nm) || !path.matches("/dev/input/event\\d+") || padPaths.contains(path)) continue;
                 synchronized (lock) { if (excluded.contains(path)) continue; }
                 res.add(path);
             }
