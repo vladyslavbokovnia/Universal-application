@@ -438,6 +438,8 @@ public class VoiceOverTranslation implements IPlugin, ISettingsProvider, IMainVi
         double duration;
         int n = nextSeq();
         Item it;
+        /** Уже идём обычным голосом (живой не вышел или недоступен): второй раз к обычному возвращаться не нужно. */
+        boolean standard;
     }
 
     private static synchronized int nextSeq() { return ++jobSeq; }
@@ -532,12 +534,29 @@ public class VoiceOverTranslation implements IPlugin, ISettingsProvider, IMainVi
 
     /** Запрашивает перевод и ждёт готовности. Возвращает ответ со ссылкой на озвучку. */
     private Tr translate(Context app, Job job, String src, String dst, boolean live, String token, boolean fallback) throws IOException {
+        try {
+            return translateLoop(app, job, src, dst, live, token, fallback);
+        } catch (IOException e) {
+            // живой голос не получился (ошибка, обрыв, слишком долго): пробуем обычный голос Яндекса
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            boolean aborted = m.startsWith("Убрано") || m.contains("прерван");
+            if (!live || job.standard || !fallback || aborted || (job.it != null && job.it.removed)) throw e;
+            log("#" + job.n + " живой голос не вышел: " + stackTop(e));
+            say(app, job, "Живой голос не вышел: пробую обычный");
+            job.standard = true;
+            return translateLoop(app, job, src, dst, false, null, fallback);
+        }
+    }
+
+    /** Один заход: живым голосом, а если он недоступен для ролика или нет входа, то обычным. */
+    private Tr translateLoop(Context app, Job job, String src, String dst, boolean live, String token, boolean fallback) throws IOException {
         boolean useToken = live;
         boolean emptyAudioSent = false;
         boolean told = false;
         long lastNote = 0;
         Tr lastPart = null;
         for (int attempt = 0; attempt < 150; attempt++) {
+            if (!live) job.standard = true;   // дальше обычный голос: после его неудачи второй раз не повторяем
             Tr t = translateOnce(job, src, dst, live, useToken ? token : null);
             log("#" + job.n + " ответ Яндекса: статус " + t.status + ", осталось " + t.remaining + ", ссылка " + (t.url != null && t.url.length() > 0)
                     + ", живой " + t.lively + (t.message != null && t.message.length() > 0 ? ", сообщение: " + t.message : ""));

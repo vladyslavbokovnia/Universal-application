@@ -61,7 +61,7 @@ public final class YtQueueView extends LinearLayout {
         super(ctx);
         q = YtAudioQueue.get(ctx);
         setOrientation(VERTICAL);
-        setPadding(dp(10), dp(6), dp(10), dp(6));
+        setPadding(0, 0, 0, 0);                         // ролики вплотную к краям экрана, без отступов
         rebuild();
     }
 
@@ -128,7 +128,7 @@ public final class YtQueueView extends LinearLayout {
             for (int k = 0; k < 2; k++) {
                 View v = i + k < tiles.size() ? tiles.get(i + k) : new View(getContext());
                 LayoutParams lp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-                lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                lp.setMargins(0, 0, 0, 0);                  // ролики вплотную друг к другу
                 row.addView(v, lp);
             }
             addView(row);
@@ -158,6 +158,7 @@ public final class YtQueueView extends LinearLayout {
     private View toolbar() {
         LinearLayout bar = new LinearLayout(getContext());
         bar.setOrientation(HORIZONTAL);
+        bar.setPadding(dp(10), dp(6), dp(10), 0);       // поля только у кнопок: ролики идут до краёв
         int k = q.netKind();
         String glyph = k == 2 ? "📶" : (k == 1 ? "📱" : (k == 0 ? "📵" : "❓"));
         bar.addView(logoButton(glyph, new Runnable() {
@@ -286,6 +287,11 @@ public final class YtQueueView extends LinearLayout {
         final GestureDetector gd = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
 
+            // долгое нажатие на ролик: другой способ загрузки или внешнее приложение (NewPipe, Snaptube)
+            @Override public void onLongPress(MotionEvent e) {
+                askAnotherWay(it.url);
+            }
+
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
                 q.downloadOne(it);
                 return true;
@@ -309,10 +315,16 @@ public final class YtQueueView extends LinearLayout {
 
     /** Долгое нажатие на 🔗: ссылка не загрузилась (нет дорожки или перевода, ошибка): выбрать другой способ. */
     private void askAnotherWay(final String url) {
-        String[] labels = new String[YtVariants.ALL.length];
-        for (int i = 0; i < labels.length; i++) labels[i] = YtVariants.ALL[i].label;
+        // варианты загрузки и внешние приложения (NewPipe, Snaptube), как в меню скрипта YouTube
+        final int n = YtVariants.ALL.length;
+        String[] labels = new String[n + YtVariants.APP_LABELS.length];
+        for (int i = 0; i < n; i++) labels[i] = YtVariants.ALL[i].label;
+        for (int i = 0; i < YtVariants.APP_LABELS.length; i++) labels[n + i] = YtVariants.APP_LABELS[i];
         boolean shown = PanelConfirm.pick(getContext(), "Попробовать другой способ", labels, -1, new PanelConfirm.OnPick() {
-            @Override public void pick(int index) { YtVariants.retry(getContext(), url, YtVariants.ALL[index]); }
+            @Override public void pick(int index) {
+                if (index < n) YtVariants.retry(getContext(), url, YtVariants.ALL[index]);
+                else if (!YtVariants.sendToApp(getContext(), url, index - n)) q.toast("⚠️");
+            }
         });
         if (!shown) q.toast("⚠️");
     }

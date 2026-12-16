@@ -101,6 +101,8 @@ public final class YtAudioQueue {
         public boolean video = false;
         /** Движок очистки «эээ» для этой ссылки (кнопки 🧹U/🧹S/🧹G в скрипте): 0 Uhm, 1 Steady, 2 GigaAM; -1 по настройке модуля. */
         public int engine = -1;
+        /** Не сохраняется: для 🎬 уже проверили, русский ли ролик (после неудачи второй раз не проверяем). */
+        public boolean ruChecked = false;
     }
 
     private static YtAudioQueue inst;
@@ -283,6 +285,7 @@ public final class YtAudioQueue {
     /** Заново: очистка, если файл уже скачан, иначе вся цепочка с начала. */
     private void retry(Item it) {
         it.err = "";
+        it.ruChecked = false;
         if (it.video && "m".equals(it.step) && it.file.length() > 0 && new File(it.file).isFile()) {
             it.status = MUX;                    // перевод уже скачан: только видео и склейка
         } else if ("c".equals(it.step) && it.file.length() > 0 && new File(it.file).isFile()) {
@@ -571,6 +574,22 @@ public final class YtAudioQueue {
 
     /** Закончилась загрузка оригинала или дубляжа. */
     private void finish(final Item it, String path, String error) {
+        if (error == null && path != null && it.video && "o".equals(it.step)) {
+            // 🎬, русский ролик: оригинальный звук уже скачан, дальше видео и склейка (как после перевода Яндекса)
+            synchronized (this) {
+                active.remove(it.url);
+                it.status = MUX;
+                it.step = "m";
+                it.file = path;
+                it.err = "";
+                save();
+                changed();
+                toast("🎞⏳");
+            }
+            startMux(it);
+            if (forceAll || autoMode()) runNext();           // слот загрузки освободился
+            return;
+        }
         boolean toVot = false;
         synchronized (this) {
             boolean netLost = false;
@@ -628,6 +647,10 @@ public final class YtAudioQueue {
     private void goVot(final Item it) {
         io.execute(new Runnable() {
             @Override public void run() {
+                if (it.video && "o".equals(it.step) && !it.ruChecked) {
+                    it.ruChecked = true;
+                    if (russianVideoDirect(it)) return;         // русский ролик: перевод Яндекса не нужен
+                }
                 String e = YtPipeline.votSubmit(app, it.url, it.title);
                 synchronized (YtAudioQueue.this) {
                     active.remove(it.url);
@@ -654,6 +677,27 @@ public final class YtAudioQueue {
                 }
             }
         });
+    }
+
+    /**
+     * 🎬: русский ролик с русского на русский не переводим: качаем его оригинальный звук (дальше {@link #finish} клеит его с видео).
+     * true: ролик русский, загрузка оригинала запущена. false: нет или не удалось определить, дальше обычный перевод Яндекса.
+     */
+    private boolean russianVideoDirect(final Item it) {
+        String dir = outDir();
+        if (dir == null) return false;
+        int k = netKind();
+        Network net = wifiOnly() && k == 2 ? wifiNetwork() : null;
+        boolean ru = false;
+        try {
+            ru = YtAudioBridge.isRussianOriginal(app, it.url, net);
+        } catch (Throwable t) { }
+        if (!ru) return false;
+        YtAudioBridge.start(app, it.url, it.title, "ru", dir, false, YtAudioBridge.MODE_ORIGINAL, net, new YtAudioBridge.Listener() {
+            @Override public void onStatus(String text) { }
+            @Override public void onDone(String audioPath, String error) { finish(it, audioPath, error); }
+        });
+        return true;
     }
 
     private void startVotWatcher() {

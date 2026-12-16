@@ -1599,14 +1599,20 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
      */
     void askDownload(final Context ctx, final String url, final String title) {
         final int n = YtVariants.ALL.length;
-        String[] labels = new String[n + 2];
+        final int a = YtVariants.APP_LABELS.length;      // NewPipe и Snaptube: как в меню скрипта YouTube
+        String[] labels = new String[n + a + 2];
         for (int i = 0; i < n; i++) labels[i] = YtVariants.ALL[i].label;
-        labels[n] = "↗ Открыть в браузере (профиль вкладки)";
-        labels[n + 1] = "↗ Открыть в профиле… (выбрать)";
+        for (int i = 0; i < a; i++) labels[n + i] = YtVariants.APP_LABELS[i];
+        labels[n + a] = "↗ Открыть в браузере (профиль вкладки)";
+        labels[n + a + 1] = "↗ Открыть в профиле… (выбрать)";
         boolean shown = PanelConfirm.pick(ctx, "Загрузить ролик", labels, -1, new PanelConfirm.OnPick() {
             @Override public void pick(int index) {
-                if (index == n) { openInBrowser(ctx, url, -1); return; }
-                if (index > n) { openInBrowser(ctx, url, -3); return; }
+                if (index == n + a) { openInBrowser(ctx, url, -1); return; }
+                if (index > n + a) { openInBrowser(ctx, url, -3); return; }
+                if (index >= n) {
+                    if (!YtVariants.sendToApp(ctx, url, index - n)) toast("Не удалось открыть приложение");
+                    return;
+                }
                 YtVariants.Variant v = YtVariants.ALL[index];
                 if (YtVariants.submit(ctx, url, title, v)) toast(v.glyph() + " отправлено на загрузку");
             }
@@ -4002,7 +4008,10 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             updateListButtons();
             if (listMode == 4) {                      // «Загрузка»: очередь модуля «YouTube аудио» прямо в плеере
                 markedCur = -2;
-                trackRows.addView(YtQueueView.create(ctx));
+                // ролики вплотную к краям экрана: боковые поля плеера (12 dp) снимаем отрицательными отступами
+                LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+                qlp.setMargins(-dp(12), 0, -dp(12), 0);
+                trackRows.addView(YtQueueView.create(ctx), qlp);
                 return;
             }
             if (listMode == 3) {

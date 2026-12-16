@@ -46,6 +46,26 @@ public final class YtVariants {
             new Variant("🎬 Видео с русским переводом Яндекса", true, false, -1),
     };
 
+    /** Внешние приложения для загрузки, как в меню скрипта YouTube TTS: ссылка уходит им через «Отправить» (ACTION_SEND). */
+    public static final String[] APP_LABELS = {"▶ NewPipe: скачать в приложении", "⬇ Snaptube: скачать в приложении"};
+    public static final String[] APP_PKGS = {"org.schabi.newpipe", "com.snaptube.premium"};
+
+    /** Отправляет ссылку приложению с номером i из {@link #APP_PKGS}. false: приложения нет или оно не приняло ссылку. */
+    public static boolean sendToApp(Context ctx, String url, int i) {
+        if (ctx == null || url == null || i < 0 || i >= APP_PKGS.length) return false;
+        try {
+            Intent in = new Intent(Intent.ACTION_SEND);
+            in.setType("text/plain");
+            in.setPackage(APP_PKGS[i]);
+            in.putExtra(Intent.EXTRA_TEXT, url.trim());
+            in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(in);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public static boolean isYoutube(String u) {
         if (u == null) return false;
         String s = u.toLowerCase();

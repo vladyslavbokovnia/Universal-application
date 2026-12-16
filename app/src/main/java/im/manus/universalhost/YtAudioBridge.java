@@ -325,6 +325,26 @@ public final class YtAudioBridge {
         return letters >= 3 && cyr * 2 >= letters && ukr == 0;
     }
 
+    /**
+     * Язык оригинала ролика русский? Для 🎬: русские ролики не переводим (перевод Яндекса с русского на русский не нужен).
+     * Смотрит язык оригинальной дорожки; если он не указан, судит по тексту (название, канал, описание).
+     */
+    public static boolean isRussianOriginal(Context ctx, String url, Network net) throws Exception {
+        Network prev = NET.get();
+        NET.set(net);
+        try {
+            YtExtractor ex = extractor(ctx);
+            YtExtractor.Video info = ex.fetch(url, OPENER);
+            for (YtExtractor.Audio s : info.audio) {
+                if (s.trackType != null && !isOriginal(s)) continue;     // дубляжи не считаем
+                if (s.lang != null) return sameLang(s, "ru");
+            }
+            return looksLike(info, "ru");
+        } finally {
+            if (prev != null) NET.set(prev); else NET.remove();
+        }
+    }
+
     private static String join(Set<String> s) {
         StringBuilder sb = new StringBuilder();
         for (String x : s) {
