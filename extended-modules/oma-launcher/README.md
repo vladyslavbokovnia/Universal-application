@@ -35,3 +35,8 @@ release and does not replace the Universal Application APK or DEX modules.
 The current host integration is a launch/deep-link entry only. In-app APK
 download, installation status UI, version checks, Voice IPC, and Universal
 Bridge IPC remain future implementation work.
+
+The CI build uses the repository's persistent debug signing certificate for
+the OMA APK. This keeps the package signature stable across builds, which is
+required for Android's normal in-place update flow; users should not need to
+uninstall OMA before installing a newer CI APK.
