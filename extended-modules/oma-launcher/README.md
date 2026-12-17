@@ -40,3 +40,14 @@ The CI build uses the repository's persistent debug signing certificate for
 the OMA APK. This keeps the package signature stable across builds, which is
 required for Android's normal in-place update flow; users should not need to
 uninstall OMA before installing a newer CI APK.
+
+## Installation from the host
+
+If OMA is not installed, the host launcher downloads the APK from the dedicated
+`oma-latest` release and opens an Android `PackageInstaller` session. Android
+shows the normal confirmation UI; if installation from the host is not allowed,
+the host opens Android's per-app unknown-sources settings. After a successful
+installation, the host launches OMA.
+
+The download/install path is implemented, but it depends on the first
+`oma-latest` release being published from a successful build on `main`.
