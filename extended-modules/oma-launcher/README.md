@@ -1,6 +1,6 @@
 # OMA Launcher extended module
 
-The `upstream/` directory is a Git submodule pointing directly to SimonSchubert/omalauncher. Upstream files are not patched or copied into Universal Application. Local additions live in sibling directories and therefore survive upstream updates.
+The `upstream/` directory is a Git submodule pointing directly to SimonSchubert/omalauncher. Upstream files are not patched or copied into Universal Application. Local additions live in sibling directories.
 
 ## Components
 - Original Core: untouched OMA Android application, including OWL, native code, assets, and its own Linux implementation.
@@ -12,6 +12,9 @@ The `upstream/` directory is a Git submodule pointing directly to SimonSchubert/
 - Branch: main
 - Initial commit: fb430d0d1cf37f9397199063639ab7a7a3c7e07f
 
-A scheduled workflow proposes updates as pull requests. It changes only the Git submodule pointer, never the Voice or Bridge directories.
+A scheduled workflow proposes upstream updates as pull requests. It changes only the Git submodule pointer, never the Voice or Bridge directories.
 
-OMA is an Android application, not a DEX plugin. It needs its own manifest, resources, Kotlin/Compose runtime, native libraries, and APK packaging. Do not add it to the host's DEX compilation loop.
+## Packaging
+OMA is an Android application, not a DEX plugin. It needs its own manifest, resources, Kotlin/Compose runtime, native libraries, and APK packaging. The `build-oma-extended.yml` workflow builds the original FOSS APK as a separate artifact. The Universal host's DEX compiler does not process this source tree.
+
+The host-side installer/launcher integration and the Voice/Bridge runtime adapters are follow-up implementation stages; the current PR establishes the source-isolated module and its independent APK build.
