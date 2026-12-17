@@ -35,6 +35,17 @@ jobs:
           java-version: "25"
           cache: gradle
 
+      # Keep the APK signing certificate stable between CI builds so Android
+      # can update an already-installed OMA package instead of requiring uninstall.
+      - name: Install persistent debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          base64 -d ci/debug.keystore.b64 > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android | grep -i androiddebugkey
+
       - name: Install native build tools
         shell: bash
         run: |
