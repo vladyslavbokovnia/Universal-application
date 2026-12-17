@@ -4,7 +4,10 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "extended-modules/oma-launcher/**"
+      - "extended-modules/oma-launcher/upstream"
+      - "extended-modules/oma-launcher/upstream/**"
+      - ".gitmodules"
+      - "ci/debug.keystore.b64"
       - ".github/workflows/build-oma-extended.yml"
   pull_request:
     paths:
