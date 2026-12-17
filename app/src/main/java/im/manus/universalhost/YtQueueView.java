@@ -315,18 +315,7 @@ public final class YtQueueView extends LinearLayout {
 
     /** Долгое нажатие на 🔗: ссылка не загрузилась (нет дорожки или перевода, ошибка): выбрать другой способ. */
     private void askAnotherWay(final String url) {
-        // варианты загрузки и внешние приложения (NewPipe, Snaptube), как в меню скрипта YouTube
-        final int n = YtVariants.ALL.length;
-        String[] labels = new String[n + YtVariants.APP_LABELS.length];
-        for (int i = 0; i < n; i++) labels[i] = YtVariants.ALL[i].label;
-        for (int i = 0; i < YtVariants.APP_LABELS.length; i++) labels[n + i] = YtVariants.APP_LABELS[i];
-        boolean shown = PanelConfirm.pick(getContext(), "Попробовать другой способ", labels, -1, new PanelConfirm.OnPick() {
-            @Override public void pick(int index) {
-                if (index < n) YtVariants.retry(getContext(), url, YtVariants.ALL[index]);
-                else if (!YtVariants.sendToApp(getContext(), url, index - n)) q.toast("⚠️");
-            }
-        });
-        if (!shown) q.toast("⚠️");
+        YtVariants.choose(getContext(), url, null);
     }
 
     private void openInBrowser(String url) {

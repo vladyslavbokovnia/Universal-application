@@ -1598,23 +1598,12 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
      * Варианты лежат в хосте (YtVariants), там же разбор «Поделиться» из скрипта: список один на всех.
      */
     void askDownload(final Context ctx, final String url, final String title) {
-        final int n = YtVariants.ALL.length;
-        final int a = YtVariants.APP_LABELS.length;      // NewPipe и Snaptube: как в меню скрипта YouTube
-        String[] labels = new String[n + a + 2];
-        for (int i = 0; i < n; i++) labels[i] = YtVariants.ALL[i].label;
-        for (int i = 0; i < a; i++) labels[n + i] = YtVariants.APP_LABELS[i];
-        labels[n + a] = "↗ Открыть в браузере (профиль вкладки)";
-        labels[n + a + 1] = "↗ Открыть в профиле… (выбрать)";
-        boolean shown = PanelConfirm.pick(ctx, "Загрузить ролик", labels, -1, new PanelConfirm.OnPick() {
+        String[] labels = {"⬇ Загрузить: выбрать сервис", "↗ Открыть в браузере (профиль вкладки)",
+                "↗ Открыть в профиле… (выбрать)"};
+        boolean shown = PanelConfirm.pick(ctx, "Ролик", labels, -1, new PanelConfirm.OnPick() {
             @Override public void pick(int index) {
-                if (index == n + a) { openInBrowser(ctx, url, -1); return; }
-                if (index > n + a) { openInBrowser(ctx, url, -3); return; }
-                if (index >= n) {
-                    if (!YtVariants.sendToApp(ctx, url, index - n)) toast("Не удалось открыть приложение");
-                    return;
-                }
-                YtVariants.Variant v = YtVariants.ALL[index];
-                if (YtVariants.submit(ctx, url, title, v)) toast(v.glyph() + " отправлено на загрузку");
+                if (index == 0) YtVariants.choose(ctx, url, title);
+                else openInBrowser(ctx, url, index == 1 ? -1 : -3);
             }
         });
         if (!shown) toast("Не удалось показать выбор");

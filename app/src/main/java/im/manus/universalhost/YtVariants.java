@@ -2,6 +2,10 @@ package im.manus.universalhost;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Варианты загрузки ролика YouTube в одном месте: и меню долгого нажатия на 🔗 в плеере, и «Поделиться» из скрипта
@@ -35,16 +39,6 @@ public final class YtVariants {
             return sp > 0 ? label.substring(0, sp) : label;
         }
     }
-
-    /** Меню плеера, как в меню скрипта YouTube TTS. */
-    public static final Variant[] ALL = {
-            new Variant("🎧 Аудио (очистка «эээ» как в настройках модуля)", false, false, -1),
-            new Variant("🧹 Аудио, «эээ» вырезать обязательно", false, true, -1),
-            new Variant("🧹U Аудио, очистка движком Uhm", false, false, 0),
-            new Variant("🧹S Аудио, очистка движком Steady", false, false, 1),
-            new Variant("🧹G Аудио, очистка движком GigaAM", false, false, 2),
-            new Variant("🎬 Видео с русским переводом Яндекса", true, false, -1),
-    };
 
     /** Внешние приложения для загрузки, как в меню скрипта YouTube TTS: ссылка уходит им через «Отправить» (ACTION_SEND). */
     public static final String[] APP_LABELS = {"▶ NewPipe: скачать в приложении", "⬇ Snaptube: скачать в приложении"};
@@ -84,9 +78,103 @@ public final class YtVariants {
         return true;
     }
 
-    /** Ссылка уже в списке загрузок (не нашлась дорожка, ошибка): пробуем её другим способом. */
-    public static void retry(Context ctx, String url, Variant v) {
-        YtAudioQueue.get(ctx).submitAgain(url, v.clean || v.engine >= 0, v.video, v.engine);
+    // ---------------------------------------------------------- выбор сервиса: общий для плеера и списка загрузок
+
+    private static final String SERVICES = "ovd";
+    private static final String[] SERVICE_NAMES = {"🎧 Русская дорожка YouTube", "🗣 Перевод Яндекса", "🤖 Дубляж YouTube"};
+    private static final int[] CLEAN_CODES = {-1, -2, 3, 0, 1, 2};
+    private static final String[] CLEAN_NAMES = {"Очистка как в настройках", "Без очистки", "🧹 Вырезать обязательно",
+            "🧹U Движок Uhm", "🧹S Движок Steady", "🧹G Движок GigaAM"};
+
+    private interface Chosen { void at(int index); }
+
+    private static void ask(Context ctx, String title, List<String> labels, final Chosen c) {
+        boolean shown = PanelConfirm.pick(ctx, title, labels.toArray(new String[0]), -1, new PanelConfirm.OnPick() {
+            @Override public void pick(int index) { c.at(index); }
+        });
+        if (!shown) YtAudioQueue.get(ctx).toast("⚠️");
+    }
+
+    private static String describe(String chain) {
+        StringBuilder b = new StringBuilder();
+        for (char ch : chain.toCharArray()) {
+            int i = SERVICES.indexOf(ch);
+            if (i < 0) continue;
+            if (b.length() > 0) b.append(" → ");
+            b.append(SERVICE_NAMES[i]);
+        }
+        return b.toString();
+    }
+
+    /** Один сервис, своя последовательность, видео или внешнее приложение. */
+    public static void choose(final Context ctx, final String url, final String title) {
+        final SharedPreferences p = ctx.getSharedPreferences("yt_choice", Context.MODE_PRIVATE);
+        final String saved = p.getString("chain", "");
+        final int savedClean = p.getInt("clean", -1);
+        final List<String> labels = new ArrayList<String>();
+        final List<Runnable> acts = new ArrayList<Runnable>();
+        if (saved.length() > 0) {
+            String cleanName = "";
+            for (int i = 0; i < CLEAN_CODES.length; i++) if (CLEAN_CODES[i] == savedClean) cleanName = CLEAN_NAMES[i];
+            labels.add("▶ Повторить: " + describe(saved) + (saved.indexOf('o') >= 0 ? "; " + cleanName : ""));
+            acts.add(new Runnable() { @Override public void run() { start(ctx, url, title, saved, savedClean); } });
+        }
+        labels.add("🧩 Составить последовательность");
+        acts.add(new Runnable() { @Override public void run() { build(ctx, url, title, ""); } });
+        for (int i = 0; i < SERVICE_NAMES.length; i++) {
+            final String one = SERVICES.substring(i, i + 1);
+            labels.add("Только: " + SERVICE_NAMES[i]);
+            acts.add(new Runnable() { @Override public void run() { askClean(ctx, url, title, one); } });
+        }
+        labels.add("🎬 Видео с переводом Яндекса");
+        acts.add(new Runnable() { @Override public void run() {
+            if (isYoutube(url)) YtAudioQueue.get(ctx).submit(url.trim(), title, false, true);
+        } });
+        for (int i = 0; i < APP_LABELS.length; i++) {
+            final int app = i;
+            labels.add(APP_LABELS[i]);
+            acts.add(new Runnable() { @Override public void run() {
+                if (!sendToApp(ctx, url, app)) YtAudioQueue.get(ctx).toast("⚠️");
+            } });
+        }
+        ask(ctx, "Чем загрузить", labels, new Chosen() {
+            @Override public void at(int index) { acts.get(index).run(); }
+        });
+    }
+
+    /** Сервисы добавляются по одному; следующий пробуется, только если предыдущий не справился. */
+    private static void build(final Context ctx, final String url, final String title, final String chain) {
+        final List<String> labels = new ArrayList<String>();
+        final StringBuilder rest = new StringBuilder();
+        for (int i = 0; i < SERVICE_NAMES.length; i++) {
+            if (chain.indexOf(SERVICES.charAt(i)) >= 0) continue;
+            rest.append(SERVICES.charAt(i));
+            labels.add(SERVICE_NAMES[i]);
+        }
+        if (chain.length() > 0) labels.add("✅ Дальше");
+        String head = chain.length() == 0 ? "Первый сервис" : describe(chain) + ". Если не выйдет:";
+        ask(ctx, head, labels, new Chosen() {
+            @Override public void at(int index) {
+                if (index >= rest.length()) { askClean(ctx, url, title, chain); return; }
+                String next = chain + rest.charAt(index);
+                if (next.length() == SERVICES.length()) askClean(ctx, url, title, next);
+                else build(ctx, url, title, next);
+            }
+        });
+    }
+
+    private static void askClean(final Context ctx, final String url, final String title, final String chain) {
+        if (chain.indexOf('o') < 0) { start(ctx, url, title, chain, -1); return; }   // чистится только дорожка YouTube
+        ask(ctx, "Очистка «эээ» (русская дорожка)", java.util.Arrays.asList(CLEAN_NAMES), new Chosen() {
+            @Override public void at(int index) { start(ctx, url, title, chain, CLEAN_CODES[index]); }
+        });
+    }
+
+    private static void start(Context ctx, String url, String title, String chain, int clean) {
+        YtAudioQueue q = YtAudioQueue.get(ctx);
+        if (!isYoutube(url)) { q.toast("⚠️🔗"); return; }
+        ctx.getSharedPreferences("yt_choice", Context.MODE_PRIVATE).edit().putString("chain", chain).putInt("clean", clean).apply();
+        q.submitChain(url.trim(), title, chain, clean);
     }
 
     /** «Поделиться» из скрипта YouTube TTS: ссылка в тексте, название в теме, варианты в типе и полях. */
@@ -95,7 +183,14 @@ public final class YtVariants {
             boolean video = intent.getBooleanExtra("video", false) || MIME_VOT.equals(intent.getType());
             int engine = intent.getIntExtra("engine", -1);
             boolean clean = intent.getBooleanExtra("clean", false);
-            return submit(ctx, intent.getStringExtra(Intent.EXTRA_TEXT), intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            String url = intent.getStringExtra(Intent.EXTRA_TEXT);
+            String chain = intent.getStringExtra("chain");     // порядок сервисов из скрипта: буквы o, v, d
+            if (!video && chain != null && chain.matches("[ovd]{1,3}") && isYoutube(url)) {
+                YtAudioQueue.get(ctx).submitChain(url.trim(), intent.getStringExtra(Intent.EXTRA_SUBJECT), chain,
+                        engine >= 0 || engine == -2 ? engine : clean ? 3 : -1);
+                return true;
+            }
+            return submit(ctx, url, intent.getStringExtra(Intent.EXTRA_SUBJECT),
                     new Variant("", video, clean, engine));
         } catch (Throwable t) {
             return false;

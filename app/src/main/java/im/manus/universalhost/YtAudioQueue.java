@@ -103,6 +103,8 @@ public final class YtAudioQueue {
         public int engine = -1;
         /** Не сохраняется: для 🎬 уже проверили, русский ли ролик (после неудачи второй раз не проверяем). */
         public boolean ruChecked = false;
+        /** Свой порядок сервисов озвучки: o — дорожка YouTube, v — перевод Яндекса, d — дубляж YouTube; "" — обычная цепочка. */
+        public String chain = "";
     }
 
     private static YtAudioQueue inst;
@@ -219,6 +221,7 @@ public final class YtAudioQueue {
                 it.forceClean = o.optBoolean("fc", false);
                 it.video = o.optBoolean("vd", false);
                 it.engine = o.optInt("en", -1);
+                it.chain = o.optString("ch", "");
                 if (VOT.equals(it.status)) votRestart.add(it.url);
                 items.add(it);
             }
@@ -230,7 +233,7 @@ public final class YtAudioQueue {
             JSONArray a = new JSONArray();
             for (Item it : items) {
                 a.put(new JSONObject().put("u", it.url).put("t", it.title).put("s", it.status).put("e", it.err)
-                        .put("p", it.step).put("f", it.file).put("fc", it.forceClean).put("vd", it.video).put("en", it.engine));
+                        .put("p", it.step).put("f", it.file).put("fc", it.forceClean).put("vd", it.video).put("en", it.engine).put("ch", it.chain));
             }
             prefs().edit().putString("items", a.toString()).apply();
         } catch (Throwable t) { }
@@ -292,9 +295,32 @@ public final class YtAudioQueue {
             it.status = CLEAN;
         } else {
             it.status = QUEUED;
-            it.step = "o";
+            it.step = it.chain.length() > 0 ? it.chain.substring(0, 1) : "o";
             it.file = "";
         }
+    }
+
+    /** Переходит к следующему сервису из выбранного порядка. false: сервисы кончились. */
+    private boolean nextService(final Item it) {
+        int i = it.chain.indexOf(it.step);
+        if (i < 0 || i + 1 >= it.chain.length()) return false;
+        it.step = it.chain.substring(i + 1, i + 2);
+        it.status = QUEUED;
+        it.err = "";
+        toast("↪ Пробую следующий сервис");
+        if (!forceAll && !autoMode()) {                     // при ручной загрузке очередь сама не пойдёт
+            h.post(new Runnable() {
+                @Override public void run() {
+                    synchronized (YtAudioQueue.this) {
+                        int k = netKind();
+                        if (k != 0 && netFits(k) && !active.contains(it.url)) {
+                            startItem(it, wifiOnly() && k == 2 ? wifiNetwork() : null);
+                        }
+                    }
+                }
+            });
+        }
+        return true;
     }
 
     /** Новая ссылка: в начало списка; в автоматическом режиме сразу идёт в загрузку, когда есть сеть. */
@@ -314,6 +340,21 @@ public final class YtAudioQueue {
 
     /** engine: движок очистки «эээ» только для этой ссылки (0 Uhm, 1 Steady, 2 GigaAM), -1: как в настройках. */
     public synchronized void submit(String url, String title, boolean forceClean, boolean video, int engine) {
+        submit(url, title, forceClean, video, engine, "");
+    }
+
+    /** Аудио со своим порядком сервисов (см. {@link Item#chain}). clean: -1 по настройке, -2 без очистки, 3 обязательно, 0..2 движок. */
+    public synchronized void submitChain(String url, String title, String chain, int clean) {
+        Item old = find(url);
+        if (old != null && (active.contains(url) || cleaning.equals(url) || muxing.contains(url)
+                || VOT.equals(old.status) || CLEAN.equals(old.status) || MUX.equals(old.status))) {
+            toast("⏳ Уже идёт, дождись конца");
+            return;
+        }
+        submit(url, title, clean >= 0, false, clean == 3 ? -1 : clean, chain);
+    }
+
+    private void submit(String url, String title, boolean forceClean, boolean video, int engine, String chain) {
         Item it = find(url);
         if (it == null) {
             it = new Item();
@@ -322,11 +363,18 @@ public final class YtAudioQueue {
         }
         if (title != null && title.length() > 0) it.title = title;
         if (forceClean) it.forceClean = true;
-        if (engine >= 0) it.engine = engine;
+        if (engine != -1) it.engine = engine;
         boolean busy = active.contains(url) || cleaning.equals(url) || muxing.contains(url)
                 || VOT.equals(it.status) || CLEAN.equals(it.status) || MUX.equals(it.status);
         if (!busy) {
             it.video = video;
+            it.chain = chain;
+            if (chain.length() > 0) {                       // новый порядок начинаем с чистого листа
+                it.step = "";
+                it.file = "";
+                it.forceClean = forceClean;
+                it.engine = engine;
+            }
             retry(it);
         }
         save();
@@ -557,7 +605,7 @@ public final class YtAudioQueue {
         }
         active.add(it.url);
         changed();
-        if (it.video && "o".equals(it.step)) {              // 🗣 с видео: дорожку YouTube не качаем, сразу перевод Яндекса
+        if ("v".equals(it.step) || (it.video && "o".equals(it.step))) {              // 🗣 с видео: дорожку YouTube не качаем, сразу перевод Яндекса
             toast("🗣");
             goVot(it);
             return;
@@ -595,7 +643,7 @@ public final class YtAudioQueue {
             boolean netLost = false;
             if (error == null) {
                 active.remove(it.url);
-                if ("o".equals(it.step) && path != null && (cleanWanted() || it.forceClean)) {
+                if ("o".equals(it.step) && path != null && (cleanWanted() || it.forceClean) && it.engine != -2) {
                     it.status = CLEAN;                  // файл уже в плеере; чистка потом, по одной
                     it.step = "c";
                     it.file = path;
@@ -611,6 +659,13 @@ public final class YtAudioQueue {
                 it.err = "";
                 netLost = true;
                 toast("📵 Сеть пропала: ссылка осталась в списке");
+            } else if (!it.video && it.chain.length() > 0) {
+                active.remove(it.url);
+                if (!nextService(it)) {
+                    it.status = ERROR;
+                    it.err = "Все выбранные сервисы не справились. " + error;
+                    toast("⚠️");
+                }
             } else if (error.startsWith("Нет дорожки")) {
                 if ("o".equals(it.step)) {
                     toVot = true;                       // слот держим, пока не решим, куда дальше
@@ -655,7 +710,13 @@ public final class YtAudioQueue {
                 synchronized (YtAudioQueue.this) {
                     active.remove(it.url);
                     it.err = "";
-                    if (e == null) {
+                    if (e != null && !it.video && it.chain.length() > 0) {
+                        if (!nextService(it)) {
+                            it.status = ERROR;
+                            it.err = "Перевод Яндекса не принял ссылку";
+                            toast("⚠️");
+                        }
+                    } else if (e == null) {
                         it.status = VOT;
                         it.step = "v";
                         toast("🗣");
@@ -756,6 +817,17 @@ public final class YtAudioQueue {
                         save();
                         changed();
                         toast("⚠️");
+                    }
+                } else if (("err".equals(st[0]) || "gone".equals(st[0])) && it.chain.length() > 0) {
+                    synchronized (this) {
+                        if (!nextService(it)) {
+                            it.status = ERROR;
+                            it.err = "Перевод Яндекса не вышел, других сервисов в списке нет";
+                            toast("⚠️");
+                        }
+                        save();
+                        changed();
+                        if (forceAll || autoMode()) runNext();
                     }
                 } else if ("err".equals(st[0]) || "gone".equals(st[0])) {
                     synchronized (this) {
