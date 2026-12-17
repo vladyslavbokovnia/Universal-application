@@ -25,6 +25,9 @@ object PluginRegistry {
         val files = pluginDir().listFiles { f -> f.isFile && f.name.endsWith(".dex") }?.sortedBy { it.name }
             ?: emptyList()
         val result = ArrayList<IPlugin>()
+        // OMA is a companion APK with its own Android components and native runtime,
+        // not a DEX plugin. Expose a launcher entry without changing the DEX loader.
+        result.add(OmaLauncherPlugin())
         val seen = HashSet<String>()
         val loader = PluginLoader(context)
         for (f in files) {
