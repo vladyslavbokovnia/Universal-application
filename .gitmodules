@@ -1,0 +1,4 @@
+[submodule "extended-modules/oma-launcher/upstream"]
+	path = extended-modules/oma-launcher/upstream
+	url = https://github.com/SimonSchubert/omalauncher.git
+	branch = main

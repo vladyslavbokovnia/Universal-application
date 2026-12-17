@@ -1,0 +1,58 @@
+name: Sync original OMA Launcher
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-oma-upstream
+  cancel-in-progress: false
+
+jobs:
+  propose-upstream-update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Universal Application
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Update only the OMA upstream pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          path="extended-modules/oma-launcher/upstream"
+          before="$(git -C "$path" rev-parse HEAD)"
+          git -C "$path" fetch origin main
+          after="$(git -C "$path" rev-parse origin/main)"
+          if [ "$before" = "$after" ]; then
+            echo "Original OMA Launcher is already up to date: $before"
+            exit 0
+          fi
+          git -C "$path" checkout --detach "$after"
+          echo "OMA upstream: $before -> $after"
+
+      - name: Propose update without touching local extensions
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/update-oma-upstream
+          delete-branch: true
+          commit-message: "Update pinned original OMA Launcher"
+          title: "Update original OMA Launcher upstream"
+          body: |
+            Automated update of the pinned original OMA Launcher submodule.
+
+            Only the Git submodule pointer under extended-modules/oma-launcher/upstream is updated.
+            Voice and Universal Bridge extension directories are not modified.
+
+            Review upstream compatibility and the extended-module build before merging.
+          labels: |
+            dependencies
+            oma-launcher
