@@ -18,3 +18,20 @@ A scheduled workflow proposes upstream updates as pull requests. It changes only
 OMA is an Android application, not a DEX plugin. It needs its own manifest, resources, Kotlin/Compose runtime, native libraries, and APK packaging. The `build-oma-extended.yml` workflow builds the original FOSS APK as a separate artifact. The Universal host's DEX compiler does not process this source tree.
 
 The host-side installer/launcher integration and the Voice/Bridge runtime adapters are follow-up implementation stages; the current PR establishes the source-isolated module and its independent APK build.
+
+
+## Universal Application launcher entry
+
+The host exposes OMA Launcher as a built-in module-grid entry. It does not load
+OMA classes through the DEX plugin loader: tapping the entry starts the
+installed `dev.omalauncher` application through Android's package manager.
+
+When OMA is not installed, the entry opens the dedicated
+[`oma-latest` release](https://github.com/vladyslavbokovnia/Universal-application/releases/tag/oma-latest).
+The OMA workflow publishes `oma-launcher-foss.apk` there on successful builds
+from `main`. This release is deliberately separate from the host's `latest`
+release and does not replace the Universal Application APK or DEX modules.
+
+The current host integration is a launch/deep-link entry only. In-app APK
+download, installation status UI, version checks, Voice IPC, and Universal
+Bridge IPC remain future implementation work.
