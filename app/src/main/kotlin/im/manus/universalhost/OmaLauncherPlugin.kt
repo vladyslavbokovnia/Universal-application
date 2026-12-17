@@ -1,9 +1,7 @@
 package im.manus.universalhost
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 
 /**
  * Built-in entry for the separately packaged OMA Android application.
@@ -30,16 +28,8 @@ class OmaLauncherPlugin : IPlugin {
     }
 
     fun launch(context: Context): Boolean {
-        val launch = context.packageManager.getLaunchIntentForPackage(PACKAGE_NAME)
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(launch)
-            return true
-        }
-        val page = Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_PAGE))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(page)
-        return false
+        OmaLauncherInstaller.installOrLaunch(context)
+        return true
     }
 
     fun isInstalled(context: Context): Boolean = try {
