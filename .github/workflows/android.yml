@@ -3,6 +3,15 @@ name: Build Universal Host and Modules
 on:
   push:
     branches: [ "main" ]
+  pull_request:
+    paths:
+      - "app/**"
+      - "dep-api/**"
+      - "modules/**"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions:
