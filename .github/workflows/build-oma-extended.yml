@@ -38,7 +38,7 @@ jobs:
       - name: Install native build tools
         shell: bash
         run: |
-          set -euo pipefail
+          set -euo
           sudo apt-get update
           sudo apt-get install -y libarchive-tools
           ndk="$(sed -n 's/^NDK_VERSION=//p' extended-modules/oma-launcher/upstream/scripts/fetch-proot.sh)"
