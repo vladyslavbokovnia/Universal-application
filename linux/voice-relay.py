@@ -13,12 +13,12 @@ import sys
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("VOICE_RELAY_PORT", "8767"))
 MAX_RECONNECT_WAIT = int(os.environ.get("VOICE_RELAY_WAIT", "600"))
-TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "")
+TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "").strip()
 VOICE_AGENTS = (
     "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent",
     "omp", "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode",
     "agy", "hermes", "pi"
-).strip()
+)
 
 def log(message):
     print("voice-relay: " + message, flush=True)
