@@ -116,7 +116,7 @@ class VoiceEngine {
             ensureAudio()
             speaker?.stop() // don't feed the agent's reply back into the microphone
             val s = speech ?: return@post
-            s.start(hold = true, quietStop = quietStopMs, waitStop = quietStopMs) { heard ->
+            s.start(hold = false, quietStop = quietStopMs, waitStop = quietStopMs) { heard ->
                 if (heard.isNotBlank()) {
                     emit(obj("dictation").put("text", heard))
                     prompt(heard)
