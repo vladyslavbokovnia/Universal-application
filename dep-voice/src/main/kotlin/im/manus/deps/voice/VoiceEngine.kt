@@ -195,13 +195,18 @@ class VoiceEngine {
     }
 
     /** Starts upstream Speech. The caller must request RECORD_AUDIO first. */
-    fun listen(quietStopMs: Long) {
+    /** Mirrors upstream Voice: tap to start listening, tap again to send the recognized text. */
+    fun toggleListen(quietStopMs: Long) {
         main.post {
             val app = context ?: return@post
             ensureAudio()
-            speaker?.stop() // don't feed the agent's reply back into the microphone
             val s = speech ?: return@post
-            s.start(hold = false, quietStop = quietStopMs, waitStop = quietStopMs) { heard ->
+            if (s.listening) {
+                s.stop()
+                return@post
+            }
+            speaker?.stop() // don't feed the agent's reply back into the microphone
+            s.start(hold = true, quietStop = quietStopMs, waitStop = 30_000L) { heard ->
                 if (heard.isNotBlank()) {
                     emit(obj("dictation").put("text", heard))
                     prompt(heard)
@@ -212,7 +217,9 @@ class VoiceEngine {
         }
     }
 
-    fun stopListening() { main.post { speech?.cancel() } }
+    fun stopListening() { main.post { speech?.stop() } }
+    fun cancelListening() { main.post { speech?.cancel() } }
+
     fun speak(text: String) { main.post { ensureAudio(); speaker?.speak(text) } }
     fun stopSpeaking() { main.post { speaker?.stop() } }
 
