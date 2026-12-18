@@ -56,7 +56,7 @@ for old, new in replacements.items():
     if old not in s:
         raise SystemExit("Speech resource adapter no longer matches upstream: " + old)
     s = s.replace(old, new)
-if "R.string.prompt_speech_" in s:
+if "R.string." in s:
     raise SystemExit("Unadapted Speech R.string reference remains")
 speech.write_text(s)
 
@@ -72,7 +72,7 @@ for old, new in model_replacements.items():
     if old not in s:
         raise SystemExit("ModelFiles resource adapter no longer matches upstream: " + old)
     s = s.replace(old, new)
-if "R.string.voice_parakeet_" in s:
+if "R.string." in s:
     raise SystemExit("Unadapted ModelFiles R.string reference remains")
 models.write_text(s)
 
