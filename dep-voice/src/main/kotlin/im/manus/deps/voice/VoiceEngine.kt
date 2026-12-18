@@ -202,6 +202,7 @@ class VoiceEngine {
             ensureAudio()
             val s = speech ?: return@post
             if (s.listening) {
+                emit(obj("speech").put("state", "stopping"))
                 s.stop()
                 return@post
             }
