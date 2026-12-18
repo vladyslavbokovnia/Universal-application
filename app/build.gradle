@@ -70,6 +70,11 @@ dependencies {
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
 
+    // Зависимости (dep-*.apk) грузятся через DexClassLoader с хостом в роли родителя, поэтому kotlinx.coroutines берётся у хоста,
+    // а не из самой зависимости. dep-voice собран с 1.9.0 (Dispatchers.IO.limitedParallelism(1) вызывает метод с параметром name,
+    // которого нет в старых версиях, транзитивно попадающих в хост): без этой строки Voice падает с NoSuchMethodError.
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+
     // Общие интерфейсы хоста и зависимостей. Сами зависимости, NewPipeExtractor (скачивание дорожек YouTube) и Uhm (вырезание «эээ»),
     // в хост больше не входят: это dep-newpipe.apk и dep-uhm.apk из релиза, их грузит Deps (files/deps).
     implementation project(':dep-api')
