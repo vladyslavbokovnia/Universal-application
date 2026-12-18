@@ -15,6 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+    - name: Validate Voice relay and upstream sync scripts
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -m py_compile linux/voice-relay.py
+        bash -n scripts/update-voice-upstream.sh
     - name: Set up JDK 17
       uses: actions/setup-java@v4
       with:
