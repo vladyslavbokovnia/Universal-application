@@ -1,0 +1,77 @@
+Отправлено: 2026-12-18 04:35:39 UTC
+Universal host 1.3 · Android 11 · alps HiBreak
+
+######## Аудиоплеер v29 ########
+журнал пуст
+
+######## GitHub v3 ########
+Вход: выполнен (токен есть)
+Скрипт браузера: установлен
+
+######## Joysticks v3 ########
+Joysticks v3
+Linux: сервер слушает 127.0.0.1:8765, клиентов 0, отправлено 0
+Shizuku: читаю события пульта
+Захват пульта: включён, жду пульт: нет устройств с назначенными кнопками
+исключены: [/dev/input/event3, /dev/input/event2, /dev/input/event1, /dev/input/event0, /dev/input/event4]
+геймпады: []
+журнал:
+
+== устройства ==
+
+######## Linux v9 ########
+PRoot: есть
+Debian: установлен
+Сеанс терминала: не запущен
+USB-мост: слушает, ещё не пробовали
+--- последний вывод кнопки ---
+код 0
+W: Failed to fetch http://deb.debian.org/debian/dists/trixie-updates/InRelease  Temporary failure resolving 'deb.debian.org'
+W: Failed to fetch http://deb.debian.org/debian-security/dists/trixie-security/InRelease  Temporary failure resolving 'deb.debian.org'
+W: Some index files failed to download. They have been ignored, or old ones used instead.
+Ign:1 http://deb.debian.org/debian trixie/main arm64 libusb-1.0-0 arm64 2:1.0.28-1
+Err:1 http://deb.debian.org/debian trixie/main arm64 libusb-1.0-0 arm64 2:1.0.28-1
+  Temporary failure resolving 'deb.debian.org'
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libu/libusb-1.0/libusb-1.0-0_1.0.28-1_arm64.deb  Temporary failure resolving 'deb.debian.org'
+E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?
+FAIL libfuse3-4
+FAIL libfuse2t64
+OK wheel
+OK setuptools
+OK pyusb
+OK pycryptodome
+OK pycryptodomex
+OK colorama
+OK pyserial
+OK capstone
+OK unicorn
+OK mfusepy
+FAIL keystone-engine
+WARNING: Retrying (Retry(total=0, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError('<pip._vendor.urllib3.connection.HTTPSConnection object at 0x738951e0d0>: Failed to establish a new connection: [Errno -3] Temporary failure in name resolution')': /simple/keystone-engine/
+ERROR: Could not find a version that satisfies the requirement keystone-engine (from versions: none)
+ERROR: No matching distribution found for keystone-engine
+                        Set the preloader filename for dram config
+  --ptype PTYPE         Payload type: amonet, kamakiri, kamakiri2, carbonara
+  --var1 VAR1           Set kamakiri specific var1 value
+  --uart_addr UART_ADDR
+                        Set payload uart_addr value
+  --da_addr DA_ADDR     Set a specific da payload addr
+  --brom_addr BROM_ADDR
+                        Set a specific brom payload addr
+  --mode MODE           Set a crash mode (0=dasend1,1=dasend2,2=daread)
+  --wdt WDT             Set a specific watchdog addr
+  --skipwdt             Skip wdt init
+  --crash               Enforce crash if device is in pl mode
+  --appid APPID         Use app id (hexstring)
+
+GPT & Partition:
+  --sectorsize SECTORSIZE
+                        Set default sector size
+  --gpt-num-part-entries GPT_NUM_PART_ENTRIES
+                        Set GPT entry count
+  --gpt-part-entry-size GPT_PART_ENTRY_SIZE
+                        Set GPT entry size
+  --gpt-part-entry-start-lba GPT_PART_ENTRY_START_LBA
+                        Set GPT entry start lba sector
+  --parttype PARTTYPE   Partition type (user/boot1/rpmb/lu0 etc.)
+  --skip SKIP           Skip partitions (comma separated names)
