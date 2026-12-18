@@ -13,7 +13,6 @@ import sys
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("VOICE_RELAY_PORT", "8767"))
 MAX_RECONNECT_WAIT = int(os.environ.get("VOICE_RELAY_WAIT", "600"))
-TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "").strip()
 VOICE_AGENTS = (
     "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent", "omp", "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode", "agy", "hermes", "pi"
 )
@@ -133,9 +132,6 @@ class Relay:
 
 def main():
     os.chdir(os.path.expanduser("~"))
-    if not TOKEN:
-        log("set VOICE_RELAY_TOKEN to the token shown by the Android module")
-        sys.exit(2)
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     log("connecting to Android on %s:%d" % (HOST, PORT))
     unavailable_since = time.monotonic()
@@ -144,7 +140,6 @@ def main():
             sock = socket.create_connection((HOST, PORT), timeout=3)
             sock.settimeout(None)
             relay = Relay(sock)
-            relay.send("HELLO", TOKEN.encode())
             home = os.path.expanduser("~")
             preferred_file = os.path.join(home, ".config", "omalauncher", "agent")
             try:
@@ -153,7 +148,6 @@ def main():
                 preferred_agent = ""
             shims = os.path.join(home, ".local", "share", "mise", "shims")
             if preferred_agent in VOICE_AGENTS:
-                # AgentStore only writes this preference when the user chooses an installed agent.
                 relay.send("A", preferred_agent.encode("utf-8"))
             else:
                 for candidate in VOICE_AGENTS:

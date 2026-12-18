@@ -40,7 +40,6 @@ import im.manus.universalhost.VoiceForegroundService;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -81,7 +80,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private volatile String lastStage = "модуль загружен, подключение не запускалось";
 
     @Override public String getName() { return "Voice"; }
-    @Override public int getVersion() { return 3; }
+    @Override public int getVersion() { return 4; }
     @Override public String getDescription() { return "Голосовой диалог с агентами omalauncher: распознавание, TTS, сессии и подтверждения"; }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -143,7 +142,6 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
 
     /**
      * Picked up by the host's DiagnosticsCollector through reflection (no interface needed).
-     * Never prints the relay token.
      */
     public String diagnosticsReport() {
         StringBuilder sb = new StringBuilder();
@@ -375,8 +373,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
                 Object e = Deps.create(activity, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
                 lastStage = "подключение: VoiceEngine создан, открываю порт " + PORT;
                 Consumer<String> events = value -> main.post(() -> safeEvent(value));
-                e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
-                    .invoke(e, activity.getApplicationContext(), PORT, token(), events);
+                e.getClass().getMethod("open", Context.class, int.class, Consumer.class)
+                    .invoke(e, activity.getApplicationContext(), PORT, events);
                 engine = e;
                 lastStage = "подключение: порт открыт, применяю настройки (здесь создаются Speaker/Speech)";
                 applySettings();
@@ -562,8 +560,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
                 Object e = Deps.create(c, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
                 lastStage = "загрузка движка для настроек: открываю порт " + PORT;
                 Consumer<String> events = value -> main.post(() -> safeEvent(value));
-                e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
-                    .invoke(e, c.getApplicationContext(), PORT, token(), events);
+                e.getClass().getMethod("open", Context.class, int.class, Consumer.class)
+                    .invoke(e, c.getApplicationContext(), PORT, events);
                 engine = e;
                 lastStage = "движок загружен, порт открыт";
                 applySettings();
@@ -775,26 +773,12 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             main.post(() -> { if (status != null) status.setText(text); });
         }
     }
-
-    private String token() {
-        String t = prefs.getString("token", "");
-        if (!t.isEmpty()) return t;
-        byte[] bytes = new byte[16];
-        new SecureRandom().nextBytes(bytes);
-        StringBuilder out = new StringBuilder();
-        for (byte b : bytes) out.append(String.format("%02x", b & 0xff));
-        t = out.toString();
-        prefs.edit().putString("token", t).apply();
-        return t;
-    }
-
     private void copyRelayCommand() {
         final Context copyContext = activity != null ? activity : service;
         if (copyContext == null) return;
         String command = "mkdir -p ~/.local/bin && curl -fsSL " +
             "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/main/linux/voice-relay.py " +
-            "-o ~/.local/bin/voice-relay.py && VOICE_RELAY_TOKEN=" + token() +
-            " python3 ~/.local/bin/voice-relay.py";
+            "-o ~/.local/bin/voice-relay.py && python3 ~/.local/bin/voice-relay.py";
         ClipboardManager clipboard = (ClipboardManager) copyContext.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("voice-relay", command));
         Toast.makeText(copyContext, "Команда скопирована. Вставьте её в терминале omalauncher.", Toast.LENGTH_LONG).show();
