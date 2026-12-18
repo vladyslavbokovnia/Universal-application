@@ -534,22 +534,48 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         String id = o.optString("id");
         String question = o.optString("question");
         JSONArray choices = o.optJSONArray("choices");
-        EditText answer = new EditText(activity);
-        answer.setHint("Ваш ответ");
-        if (choices != null && choices.length() > 0) {
-            StringBuilder options = new StringBuilder("\n");
-            for (int i = 0; i < choices.length(); i++) options.append("• ").append(choices.optString(i)).append("\n");
-            question += options.toString();
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView prompt = new TextView(activity);
+        prompt.setText(question);
+        prompt.setTextColor(Color.WHITE);
+        prompt.setTextSize(16);
+        box.addView(prompt, new LinearLayout.LayoutParams(-1, -2));
+        final AlertDialog[] holder = new AlertDialog[1];
+        if (choices != null) {
+            for (int i = 0; i < choices.length(); i++) {
+                final String choice = choices.optString(i);
+                Button option = button(activity, choice);
+                option.setOnClickListener(v -> {
+                    invoke(engine, "answerQuestion", new Class<?>[]{String.class, String.class}, id, choice);
+                    if (holder[0] != null) holder[0].dismiss();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(46));
+                lp.topMargin = dp(5);
+                box.addView(option, lp);
+            }
         }
-        new AlertDialog.Builder(activity)
+        EditText answer = new EditText(activity);
+        answer.setTextColor(Color.WHITE);
+        answer.setHintTextColor(0xffaaaaaa);
+        answer.setHint("Свой ответ");
+        box.addView(answer, new LinearLayout.LayoutParams(-1, -2));
+        Button send = button(activity, "Ответить своим текстом");
+        send.setOnClickListener(v -> {
+            invoke(engine, "answerQuestion", new Class<?>[]{String.class, String.class}, id, answer.getText().toString());
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        box.addView(send, new LinearLayout.LayoutParams(-1, dp(46)));
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(box);
+        holder[0] = new AlertDialog.Builder(activity)
             .setTitle("Вопрос агента")
-            .setMessage(question)
-            .setView(answer)
-            .setPositiveButton("Ответить", (d, w) -> invoke(engine, "answerQuestion",
-                new Class<?>[]{String.class, String.class}, id, answer.getText().toString()))
+            .setView(scroll)
             .setNegativeButton("Пропустить", (d, w) -> invoke(engine, "answerQuestion",
                 new Class<?>[]{String.class, String.class}, id, null))
-            .show();
+            .create();
+        holder[0].show();
     }
 
     private void append(String text) {
