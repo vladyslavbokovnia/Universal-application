@@ -1,0 +1,473 @@
+package im.manus.plugins;
+
+import android.Manifest;
+import android.accessibilityservice.AccessibilityService;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import im.manus.universalhost.Deps;
+import im.manus.universalhost.IPlugin;
+import im.manus.universalhost.IMainViewProvider;
+import im.manus.universalhost.ISettingsProvider;
+import im.manus.universalhost.SettingItem;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * Full Voice front-end for Universal application.
+ * Audio recognition/synthesis and agent protocols live in dep-voice; Linux process transport uses voice-relay.py.
+ */
+public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvider {
+    private static final String PREFS = "module_Voice";
+    private static final int PORT = 8766;
+    private static final String[] AGENTS = {
+        "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent", "omp",
+        "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode", "agy", "hermes", "pi"
+    };
+
+    private Context service;
+    private Activity activity;
+    private Handler main;
+    private SharedPreferences prefs;
+    private Object engine;
+    private TextView status;
+    private TextView transcript;
+    private EditText input;
+    private Spinner agentPicker;
+    private LinearLayout root;
+    private StringBuilder currentReply = new StringBuilder();
+    private String currentAgent = "kiro-cli";
+    private boolean connecting;
+
+    @Override public String getName() { return "Voice"; }
+    @Override public int getVersion() { return 1; }
+    @Override public String getDescription() { return "Голосовой диалог с агентами omalauncher: распознавание, TTS, сессии и подтверждения"; }
+    @Override public String getIconName() { return "ic_launcher"; }
+
+    @Override public void init(Context context) {
+        service = context;
+        main = new Handler(Looper.getMainLooper());
+        prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        currentAgent = prefs.getString("agent", "kiro-cli");
+    }
+
+    @Override public void stop() {
+        Object e = engine;
+        engine = null;
+        if (e != null) invoke(e, "close", new Class<?>[0]);
+        service = null;
+        activity = null;
+    }
+
+    @Override public Object execute(Map<String, ?> data) {
+        if (data == null) return null;
+        Object action = data.get("action");
+        if ("listen".equals(action)) listen();
+        else if ("stop".equals(action)) stopVoice();
+        else if ("connect".equals(action)) connect();
+        return null;
+    }
+
+    @Override public View createMainView(Context context) {
+        activity = (Activity) context;
+        if (prefs == null) prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        currentAgent = prefs.getString("agent", "kiro-cli");
+        float d = context.getResources().getDisplayMetrics().density;
+        root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(14), dp(12), dp(14), dp(12));
+        root.setBackgroundColor(Color.BLACK);
+
+        TextView heading = new TextView(context);
+        heading.setText("VOICE · OMALAUNCHER");
+        heading.setTextColor(Color.WHITE);
+        heading.setTextSize(18);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        root.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+
+        status = new TextView(context);
+        status.setText("Не подключено. Нажмите «Подключить».");
+        status.setTextColor(0xffcccccc);
+        status.setTextSize(14);
+        status.setPadding(0, dp(8), 0, dp(8));
+        root.addView(status, new LinearLayout.LayoutParams(-1, -2));
+
+        agentPicker = new Spinner(context);
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, AGENTS);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        agentPicker.setAdapter(adapter);
+        int selected = Arrays.asList(AGENTS).indexOf(currentAgent);
+        agentPicker.setSelection(Math.max(0, selected));
+        root.addView(agentPicker, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout actions = new LinearLayout(context);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button connect = button(context, "Подключить");
+        Button copy = button(context, "Команда Linux");
+        actions.addView(connect, new LinearLayout.LayoutParams(0, dp(52), 1));
+        actions.addView(copy, new LinearLayout.LayoutParams(0, dp(52), 1));
+        root.addView(actions);
+
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        transcript = new TextView(context);
+        transcript.setTextColor(Color.WHITE);
+        transcript.setTextSize(16);
+        transcript.setPadding(dp(8), dp(8), dp(8), dp(8));
+        transcript.setText("Диалог появится здесь.");
+        scroll.addView(transcript);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, 0, 1);
+        scrollLp.topMargin = dp(8);
+        root.addView(scroll, scrollLp);
+
+        input = new EditText(context);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(0xffaaaaaa);
+        input.setHint("Введите сообщение агенту");
+        input.setTextSize(16);
+        root.addView(input, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout controls = new LinearLayout(context);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        Button mic = button(context, "🎙 ГОВОРИТЬ");
+        Button send = button(context, "Отправить");
+        Button stop = button(context, "Стоп");
+        controls.addView(mic, new LinearLayout.LayoutParams(0, dp(68), 1.4f));
+        controls.addView(send, new LinearLayout.LayoutParams(0, dp(68), 1));
+        controls.addView(stop, new LinearLayout.LayoutParams(0, dp(68), 0.7f));
+        root.addView(controls);
+
+        LinearLayout sessionRow = new LinearLayout(context);
+        sessionRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button fresh = button(context, "Новый диалог");
+        Button resume = button(context, "Продолжить");
+        sessionRow.addView(fresh, new LinearLayout.LayoutParams(0, dp(48), 1));
+        sessionRow.addView(resume, new LinearLayout.LayoutParams(0, dp(48), 1));
+        root.addView(sessionRow);
+
+        connect.setOnClickListener(v -> connect());
+        copy.setOnClickListener(v -> copyRelayCommand());
+        mic.setOnClickListener(v -> listen());
+        send.setOnClickListener(v -> sendText());
+        stop.setOnClickListener(v -> stopVoice());
+        fresh.setOnClickListener(v -> newSession());
+        resume.setOnClickListener(v -> resumeSession());
+
+        root.setKeepScreenOn(true);
+        return root;
+    }
+
+    private int dp(int value) {
+        return (int) (value * (activity == null ? 1f : activity.getResources().getDisplayMetrics().density) + 0.5f);
+    }
+
+    private Button button(Context c, String text) {
+        Button b = new Button(c);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xff202020);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), 0xff777777);
+        b.setBackground(bg);
+        return b;
+    }
+
+    private void connect() {
+        if (activity == null || connecting) return;
+        currentAgent = selectedAgent();
+        prefs.edit().putString("agent", currentAgent).apply();
+        if (engine != null) {
+            startAgent(prefs.getString("session:" + currentAgent, null));
+            return;
+        }
+        connecting = true;
+        setStatus("Загружаю голосовой модуль…");
+        new Thread(() -> {
+            try {
+                Deps.ensure(activity, "voice", null);
+                Object e = Deps.create(activity, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
+                Consumer<String> events = value -> main.post(() -> onEvent(value));
+                e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
+                    .invoke(e, activity.getApplicationContext(), PORT, token(), events);
+                engine = e;
+                applySettings();
+                main.post(() -> {
+                    connecting = false;
+                    setStatus("Порт открыт. Запустите relay в Linux omalauncher.");
+                    copyRelayCommand();
+                    startAgent(prefs.getString("session:" + currentAgent, null));
+                });
+            } catch (Throwable error) {
+                connecting = false;
+                Throwable cause = error.getCause() == null ? error : error.getCause();
+                main.post(() -> setStatus("Ошибка Voice: " + cause));
+            }
+        }, "VoiceModule-start").start();
+    }
+
+    private void startAgent(String session) {
+        Object e = engine;
+        if (e == null) return;
+        currentAgent = selectedAgent();
+        invoke(e, "start", new Class<?>[]{String.class, String.class}, currentAgent, session);
+        setStatus("Жду соединения с Linux relay…");
+    }
+
+    private void listen() {
+        if (engine == null) { connect(); return; }
+        if (Build.VERSION.SDK_INT >= 23 &&
+            activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 8813);
+            setStatus("Разрешите доступ к микрофону и нажмите кнопку ещё раз.");
+            return;
+        }
+        long pause = prefs.getInt("pause", 18) * 100L;
+        invoke(engine, "listen", new Class<?>[]{long.class}, pause);
+        setStatus("Слушаю…");
+    }
+
+    private void sendText() {
+        if (engine == null) { connect(); return; }
+        String text = input == null ? "" : input.getText().toString().trim();
+        if (text.isEmpty()) return;
+        append("\nВы: " + text + "\n");
+        input.setText("");
+        invoke(engine, "prompt", new Class<?>[]{String.class}, text);
+        setStatus("Агент отвечает…");
+    }
+
+    private void stopVoice() {
+        if (engine == null) return;
+        invoke(engine, "stopListening", new Class<?>[0]);
+        invoke(engine, "stopSpeaking", new Class<?>[0]);
+        invoke(engine, "cancel", new Class<?>[0]);
+        setStatus("Остановлено.");
+    }
+
+    private void newSession() {
+        if (engine == null) { connect(); return; }
+        prefs.edit().remove("session:" + selectedAgent()).apply();
+        currentReply.setLength(0);
+        append("\n— Новый диалог —\n");
+        startAgent(null);
+    }
+
+    private void resumeSession() {
+        if (engine == null) { connect(); return; }
+        startAgent(prefs.getString("session:" + selectedAgent(), null));
+    }
+
+    private String selectedAgent() {
+        if (agentPicker != null && agentPicker.getSelectedItem() != null) return agentPicker.getSelectedItem().toString();
+        return currentAgent == null ? "kiro-cli" : currentAgent;
+    }
+
+    private void applySettings() {
+        Object e = engine;
+        if (e == null) return;
+        String lang = prefs.getString("language", "ru");
+        String voice = prefs.getString("voice", null);
+        float rate = prefs.getInt("rate", 100) / 100f;
+        invoke(e, "useVoice", new Class<?>[]{String.class, String.class, float.class}, lang, voice, rate);
+        invoke(e, "enableParakeet", new Class<?>[]{boolean.class}, prefs.getInt("speechMode", 0) == 1);
+        invoke(e, "enableSupertonic", new Class<?>[]{boolean.class}, prefs.getInt("ttsMode", 0) == 1);
+    }
+
+    private void onEvent(String raw) {
+        JSONObject o;
+        try { o = new JSONObject(raw); } catch (Throwable ignored) { return; }
+        String type = o.optString("t");
+        if ("relay".equals(type)) {
+            setStatus("Linux relay: " + o.optString("state"));
+        } else if ("session".equals(type)) {
+            prefs.edit().putString("session:" + currentAgent, o.optString("id")).apply();
+        } else if ("ready".equals(type)) {
+            setStatus("Готово. Можно говорить или печатать.");
+        } else if ("waiting".equals(type)) {
+            setStatus("Жду Linux relay для " + o.optString("agent"));
+        } else if ("dictation".equals(type)) {
+            String heard = o.optString("text");
+            if (!heard.isEmpty()) append("\nВы: " + heard + "\n");
+        } else if ("text".equals(type)) {
+            String part = o.optString("text");
+            currentReply.append(part);
+            append(part);
+        } else if ("done".equals(type)) {
+            append("\n");
+            String error = o.isNull("error") ? "" : o.optString("error");
+            setStatus(error.isEmpty() ? "Ответ завершён." : "Ошибка агента: " + error);
+            currentReply.setLength(0);
+        } else if ("step".equals(type)) {
+            String what = o.optString("what");
+            if (!what.isEmpty()) append("\n› " + what + "\n");
+        } else if ("ask".equals(type)) {
+            showApproval(o);
+        } else if ("question".equals(type)) {
+            showQuestion(o);
+        } else if ("retrying".equals(type)) {
+            setStatus("Повторное подключение: " + o.optString("error"));
+        } else if ("failed".equals(type) || "error".equals(type)) {
+            setStatus("Voice: " + o.optString("message"));
+        } else if ("exit".equals(type)) {
+            setStatus("Агент завершился, код " + o.optString("code"));
+        } else if ("stderr".equals(type)) {
+            setStatus("Linux: " + o.optString("line"));
+        }
+    }
+
+    private void showApproval(JSONObject o) {
+        if (activity == null) return;
+        String id = o.optString("id");
+        String detail = o.optString("verb") + ": " + o.optString("what") + "\n" + o.optString("detail");
+        EditText alternative = new EditText(activity);
+        alternative.setHint("Что сделать вместо этого? (необязательно)");
+        LinearLayout box = new LinearLayout(activity);
+        box.setPadding(dp(16), dp(4), dp(16), dp(4));
+        box.addView(alternative, new LinearLayout.LayoutParams(-1, -2));
+        new AlertDialog.Builder(activity)
+            .setTitle("Агент запрашивает разрешение")
+            .setMessage(detail)
+            .setView(box)
+            .setPositiveButton("Разрешить", (d, w) -> answer(id, true, false, null))
+            .setNeutralButton("Всегда", (d, w) -> answer(id, true, true, null))
+            .setNegativeButton("Запретить", (d, w) -> {
+                String instead = alternative.getText().toString().trim();
+                answer(id, false, false, instead.isEmpty() ? null : instead);
+            }).show();
+    }
+
+    private void answer(String id, boolean allow, boolean always, String instead) {
+        invoke(engine, "answer", new Class<?>[]{String.class, boolean.class, boolean.class, String.class}, id, allow, always, instead);
+    }
+
+    private void showQuestion(JSONObject o) {
+        if (activity == null) return;
+        String id = o.optString("id");
+        String question = o.optString("question");
+        JSONArray choices = o.optJSONArray("choices");
+        EditText answer = new EditText(activity);
+        answer.setHint("Ваш ответ");
+        if (choices != null && choices.length() > 0) {
+            StringBuilder options = new StringBuilder("\n");
+            for (int i = 0; i < choices.length(); i++) options.append("• ").append(choices.optString(i)).append("\n");
+            question += options.toString();
+        }
+        new AlertDialog.Builder(activity)
+            .setTitle("Вопрос агента")
+            .setMessage(question)
+            .setView(answer)
+            .setPositiveButton("Ответить", (d, w) -> invoke(engine, "answerQuestion",
+                new Class<?>[]{String.class, String.class}, id, answer.getText().toString()))
+            .setNegativeButton("Пропустить", (d, w) -> invoke(engine, "answerQuestion",
+                new Class<?>[]{String.class, String.class}, id, null))
+            .show();
+    }
+
+    private void append(String text) {
+        if (transcript == null) return;
+        transcript.append(text);
+        if (transcript.getParent() instanceof ScrollView) {
+            ScrollView scroll = (ScrollView) transcript.getParent();
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    private void setStatus(String text) {
+        if (status != null) status.setText(text);
+    }
+
+    private String token() {
+        String t = prefs.getString("token", "");
+        if (!t.isEmpty()) return t;
+        byte[] bytes = new byte[16];
+        new SecureRandom().nextBytes(bytes);
+        StringBuilder out = new StringBuilder();
+        for (byte b : bytes) out.append(String.format("%02x", b & 0xff));
+        t = out.toString();
+        prefs.edit().putString("token", t).apply();
+        return t;
+    }
+
+    private void copyRelayCommand() {
+        if (activity == null) return;
+        String command = "mkdir -p ~/.local/bin && curl -fsSL " +
+            "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/feature/full-voice-port/linux/voice-relay.py " +
+            "-o ~/.local/bin/voice-relay.py && VOICE_RELAY_TOKEN=" + token() +
+            " python3 ~/.local/bin/voice-relay.py";
+        ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("voice-relay", command));
+        Toast.makeText(activity, "Команда скопирована. Вставьте её в терминале omalauncher.", Toast.LENGTH_LONG).show();
+    }
+
+    private void invoke(Object target, String name, Class<?>[] types, Object... args) {
+        if (target == null) return;
+        try { target.getClass().getMethod(name, types).invoke(target, args); }
+        catch (Throwable error) { setStatus("Voice: " + error.getMessage()); }
+    }
+
+    @Override public List<SettingItem> getSettingsSchema() {
+        List<SettingItem> items = new ArrayList<SettingItem>();
+        items.add(SettingItem.section("Голосовой диалог omalauncher"));
+        items.add(SettingItem.choice("agent", "Агент", "Агент, установленный в Linux omalauncher",
+            Arrays.asList(AGENTS), Math.max(0, Arrays.asList(AGENTS).indexOf(prefs == null ? "kiro-cli" : prefs.getString("agent", "kiro-cli")))));
+        items.add(SettingItem.text("language", "Язык", "Язык распознавания и синтеза, например ru или en", "ru"));
+        items.add(SettingItem.slider("pause", "Пауза перед отправкой, мс", "Автоматически отправлять распознанную фразу после паузы", 5, 50, 1, 18));
+        items.add(SettingItem.slider("rate", "Скорость TTS, %", "Скорость системного или офлайн-голоса", 50, 200, 5, 100));
+        items.add(SettingItem.choice("speechMode", "Распознавание", "Parakeet работает локально, без интернета; модель около 670 МБ",
+            Arrays.asList("Системное Android", "Parakeet офлайн"), 0));
+        items.add(SettingItem.choice("ttsMode", "Озвучивание", "Supertonic работает локально; модель около 145 МБ",
+            Arrays.asList("Системный TTS", "Supertonic офлайн"), 0));
+        items.add(SettingItem.action("downloadParakeet", "Скачать Parakeet", "Офлайн-распознавание речи"));
+        items.add(SettingItem.action("downloadSupertonic", "Скачать Supertonic", "Офлайн-озвучивание ответов"));
+        items.add(SettingItem.action("deleteModels", "Удалить офлайн-модели", "Освободить память телефона"));
+        items.add(SettingItem.action("copyRelay", "Скопировать команду Linux", "Запустить мост в терминале omalauncher"));
+        return items;
+    }
+
+    @Override public void onSettingChanged(String key) {
+        if (prefs == null) return;
+        if ("agent".equals(key)) currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))];
+        if ("copyRelay".equals(key)) copyRelayCommand();
+        if ("downloadParakeet".equals(key) && engine != null) invoke(engine, "downloadParakeet", new Class<?>[0]);
+        if ("downloadSupertonic".equals(key) && engine != null) invoke(engine, "downloadSupertonic", new Class<?>[0]);
+        if ("deleteModels".equals(key) && engine != null) {
+            invoke(engine, "deleteParakeet", new Class<?>[0]);
+            invoke(engine, "deleteSupertonic", new Class<?>[0]);
+        }
+        if (engine != null) applySettings();
+    }
+
+    @Override public Bitmap createIcon(int sizePx) { return null; }
+}
