@@ -2,7 +2,7 @@ name: Sync upstream omalauncher Voice
 
 on:
   schedule:
-    - cron: "17 8 * * 1"
+    - cron: "17 8 * * *"
   workflow_dispatch:
 
 permissions:
