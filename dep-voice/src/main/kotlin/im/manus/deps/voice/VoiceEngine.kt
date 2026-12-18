@@ -39,7 +39,7 @@ class VoiceEngine {
     private var context: Context? = null
 
     // Worker-thread state: AgentLink is deliberately confined to one thread.
-    private var link: AgentLink? = null
+    @Volatile private var link: AgentLink? = null
     private var agent: String? = null
     private var resume: String? = null
     private val speechBuffer = StringBuilder()
@@ -226,7 +226,7 @@ class VoiceEngine {
                 when {
                     line.startsWith("O ") -> {
                         val payload = line.substring(2)
-                        post { link?.read(payload)?.forEach(::handleEvent) }
+                        main.post { link?.read(payload)?.forEach(::handleEvent) }
                     }
                     line.startsWith("E ") -> post { emit(obj("stderr").put("line", line.substring(2))) }
                     line.startsWith("X ") -> post { onExit(line.substring(2).trim()) }
@@ -259,19 +259,21 @@ class VoiceEngine {
         speechBuffer.setLength(0)
         connection.send("EXEC " + Base64.encodeToString(current.command(resume).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
         emit(obj("started").put("agent", name))
-        current.open(resume).forEach(::handleEvent)
+        current.open(resume).forEach { event -> main.post { handleEvent(event) } }
     }
 
     private fun stopLink() {
         if (link != null) try { relay?.send("KILL") } catch (_: Throwable) {}
         link = null
-        speechBuffer.setLength(0)
+        main.post { speechBuffer.setLength(0); speaker?.stop() }
     }
 
     private fun onExit(code: String) {
-        flushSpeech()
         link = null
-        emit(obj("exit").put("code", code))
+        main.post {
+            flushSpeech()
+            emit(obj("exit").put("code", code))
+        }
     }
 
     private fun handleEvent(event: LinkEvent) {
