@@ -152,14 +152,15 @@ def main():
             except OSError:
                 preferred_agent = ""
             shims = os.path.join(home, ".local", "share", "mise", "shims")
-            candidates = ([preferred_agent] if preferred_agent in VOICE_AGENTS else []) + [
-                name for name in VOICE_AGENTS if name != preferred_agent
-            ]
-            for candidate in candidates:
-                shim = os.path.join(shims, candidate)
-                if os.path.lexists(shim) or shutil.which(candidate):
-                    relay.send("A", candidate.encode("utf-8"))
-                    break
+            if preferred_agent in VOICE_AGENTS:
+                # AgentStore only writes this preference when the user chooses an installed agent.
+                relay.send("A", preferred_agent.encode("utf-8"))
+            else:
+                for candidate in VOICE_AGENTS:
+                    shim = os.path.join(shims, candidate)
+                    if os.path.lexists(shim) or shutil.which(candidate):
+                        relay.send("A", candidate.encode("utf-8"))
+                        break
             log("connected")
             try:
                 relay.serve()
