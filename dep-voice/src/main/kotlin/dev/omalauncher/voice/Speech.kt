@@ -465,7 +465,7 @@ class Speech(
                 }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail(code, "Нет разрешения на микрофон")
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail(code, "Ошибка сети распознавания речи")
-                else -> fail(code, R.string.prompt_speech_failed)
+                else -> fail(code, "Не удалось распознать речь")
             }
         }
 
