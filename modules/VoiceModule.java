@@ -141,7 +141,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
                 String chosen = AGENTS[position];
                 if (!chosen.equals(currentAgent)) {
                     currentAgent = chosen;
-                    prefs.edit().putString("agent", currentAgent).apply();
+                    prefs.edit().putString("agent", currentAgent).putInt("agentIndex", position).apply();
+                    if (activeAgent != null && !activeAgent.equals(currentAgent)) activeAgent = null;
                     if (transcript != null) transcript.setText(prefs.getString("transcript:" + currentAgent, "Диалог появится здесь."));
                 }
             }
@@ -261,6 +262,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (e == null) return;
         currentAgent = selectedAgent();
         activeAgent = currentAgent;
+        if (agentPicker != null) agentPicker.setEnabled(false);
         invoke(e, "start", new Class<?>[]{String.class, String.class}, activeAgent, session);
         setStatus("Жду соединения с Linux relay…");
     }
@@ -398,24 +400,30 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         } else if ("session".equals(type)) {
             prefs.edit().putString("session:" + (activeAgent == null ? currentAgent : activeAgent), o.optString("id")).apply();
         } else if ("ready".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Готово. Можно говорить или печатать.");
         } else if ("thinking".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(false);
             setStatus("Агент обдумывает ответ…");
         } else if ("working".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(false);
             setStatus("Агент выполняет действие…");
         } else if ("resume_failed".equals(type)) {
             prefs.edit().remove("session:" + currentAgent).apply();
             setStatus("Не удалось продолжить старую сессию. Создайте новый диалог.");
         } else if ("waiting".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Жду Linux relay для " + o.optString("agent"));
         } else if ("dictation".equals(type)) {
             String heard = o.optString("text");
             if (!heard.isEmpty()) append("\nВы: " + heard + "\n");
         } else if ("text".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(false);
             String part = o.optString("text");
             currentReply.append(part);
             append(part);
         } else if ("done".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(true);
             append("\n");
             String error = o.isNull("error") ? "" : o.optString("error");
             setStatus(error.isEmpty() ? "Ответ завершён." : "Ошибка агента: " + error);
@@ -430,8 +438,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         } else if ("retrying".equals(type)) {
             setStatus("Повторное подключение: " + o.optString("error"));
         } else if ("failed".equals(type) || "error".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Voice: " + o.optString("message"));
         } else if ("exit".equals(type)) {
+            if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Агент завершился, код " + o.optString("code"));
         } else if ("stderr".equals(type)) {
             setStatus("Linux: " + o.optString("line"));
