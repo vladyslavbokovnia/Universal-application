@@ -45,6 +45,9 @@
         <activity android:name="dev.omalauncher.SpeakNowActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name="dev.omalauncher.VoiceAttachmentActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
