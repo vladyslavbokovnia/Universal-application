@@ -296,15 +296,49 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         setStatus("Слушаю…");
     }
 
+    private int attachmentCount() {
+        try { return ((Number) engine.getClass().getMethod("attachmentCount").invoke(engine)).intValue(); }
+        catch (Throwable ignored) { return 0; }
+    }
+
+    private void attachPhoto() {
+        if (activity == null) return;
+        loadEngineForSettings(() -> {
+            if (activity != null) activity.startActivity(new Intent(activity, VoiceAttachmentActivity.class));
+        });
+    }
+
+    private void attachClipboard() {
+        if (engine == null) {
+            loadEngineForSettings(this::attachClipboard);
+            return;
+        }
+        Context c = activity != null ? activity : service;
+        if (c == null) return;
+        ClipboardManager clipboard = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            Toast.makeText(c, "Буфер обмена пуст.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence value = clip.getItemAt(0).coerceToText(c);
+        if (value == null || value.toString().trim().isEmpty()) {
+            Toast.makeText(c, "В буфере нет текста.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        invoke(engine, "attachText", new Class<?>[]{String.class}, value.toString());
+        append("\n[Текст из буфера прикреплён]\n");
+    }
+
     private void sendText() {
         if (engine == null) { connect(); return; }
         String text = input == null ? "" : input.getText().toString().trim();
-        if (text.isEmpty()) return;
+        if (text.isEmpty() && attachmentCount() == 0) return;
         if (activeAgent == null || !activeAgent.equals(selectedAgent())) {
             String next = selectedAgent();
             startAgent(prefs.getString("session:" + next, null));
         }
-        append("\nВы: " + text + "\n");
+        append(text.isEmpty() ? "\nВы: [вложение]\n" : "\nВы: " + text + "\n");
         input.setText("");
         invoke(engine, "prompt", new Class<?>[]{String.class}, text);
         setStatus("Агент отвечает…");
