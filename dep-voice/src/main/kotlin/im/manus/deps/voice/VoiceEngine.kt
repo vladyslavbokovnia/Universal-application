@@ -47,6 +47,7 @@ class VoiceEngine {
     private var voice: String? = null
     private var rate = 1.0f
     private val speechBuffer = StringBuilder()
+    private val pendingPrompts = java.util.ArrayDeque<String>()
 
     private class Relay(private val socket: Socket) {
         private val out: OutputStream = socket.getOutputStream()
@@ -90,8 +91,10 @@ class VoiceEngine {
     fun prompt(text: String) {
         main.post {
             val current = link
-            if (current == null) emit(obj("error").put("message", "агент ещё не подключён"))
-            else current.prompt(text)
+            if (current == null) {
+                pendingPrompts.addLast(text)
+                emit(obj("waiting").put("agent", agent ?: ""))
+            } else current.prompt(text)
         }
     }
 
@@ -278,6 +281,7 @@ class VoiceEngine {
         if (link != null) try { relay?.send("KILL") } catch (_: Throwable) {}
         link = null
         speechBuffer.setLength(0)
+        pendingPrompts.clear()
         speaker?.stop()
     }
 
@@ -289,6 +293,12 @@ class VoiceEngine {
 
     private fun handleEvent(event: LinkEvent) {
         if (event == LinkEvent.ResumeFailed) resume = null
+        if (event == LinkEvent.Ready) {
+            while (pendingPrompts.isNotEmpty()) {
+                val queued = pendingPrompts.removeFirst()
+                link?.prompt(queued)
+            }
+        }
         when (event) {
             is LinkEvent.Text -> {
                 queueSpeech(event.text)
