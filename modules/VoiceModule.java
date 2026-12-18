@@ -497,6 +497,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         } else if ("dictation".equals(type)) {
             String heard = o.optString("text");
             if (!heard.isEmpty()) append("\nВы: " + heard + "\n");
+            else {
+                setStatus("Речь не распознана.");
+                if (activity != null) VoiceForegroundService.idle(activity);
+            }
         } else if ("text".equals(type)) {
             if (agentPicker != null) agentPicker.setEnabled(false);
             String part = o.optString("text");
