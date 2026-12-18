@@ -21,35 +21,32 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Locale
-import java.util.concurrent.Executors
 import java.util.function.Consumer
 
 /**
  * Voice runtime adapted from omalauncher v1.22.0.
- * AgentLink and the speech engines are upstream sources; only process transport is replaced by voice-relay.py.
+ * AgentLink and speech engines are upstream sources; process transport is replaced by voice-relay.py.
+ * All AgentLink and Android audio calls are confined to the main thread, as required by the upstream API.
  */
 class VoiceEngine {
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "voice-agent").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var listener: Consumer<String>? = null
     @Volatile private var token = ""
     @Volatile private var relay: Relay? = null
+    @Volatile private var context: Context? = null
+    @Volatile private var link: AgentLink? = null
+    @Volatile private var agent: String? = null
+    @Volatile private var resume: String? = null
     private var server: ServerSocket? = null
     private var port = 0
-    private var context: Context? = null
 
-    // Worker-thread state: AgentLink is deliberately confined to one thread.
-    @Volatile private var link: AgentLink? = null
-    private var agent: String? = null
-    private var resume: String? = null
-    private val speechBuffer = StringBuilder()
-
-    // Main-thread state: Android audio APIs and upstream Speech/Speaker.
+    // Main-thread state.
     private var speech: Speech? = null
     private var speaker: Speaker? = null
     private var language = "ru"
     private var voice: String? = null
     private var rate = 1.0f
+    private val speechBuffer = StringBuilder()
 
     private class Relay(private val socket: Socket) {
         private val out: OutputStream = socket.getOutputStream()
@@ -67,8 +64,8 @@ class VoiceEngine {
         context = app.applicationContext
         token = authToken
         listener = events
-        if (server != null && port == listenPort) return
-        server?.close()
+        if (server != null && port == listenPort && server?.isClosed == false) return
+        try { server?.close() } catch (_: Throwable) {}
         val s = ServerSocket()
         s.reuseAddress = true
         s.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), listenPort))
@@ -79,43 +76,49 @@ class VoiceEngine {
 
     fun agents(): String = VOICE_LINKS.keys.joinToString(",")
 
-    fun start(agentName: String, session: String?) = post {
-        stopLink()
-        agent = agentName
-        resume = session
-        launchAgent()
+    fun start(agentName: String, session: String?) {
+        main.post {
+            stopLink()
+            agent = agentName
+            resume = session
+            launchAgent()
+        }
     }
 
-    fun prompt(text: String) = post {
-        val current = link
-        if (current == null) emit(obj("error").put("message", "агент ещё не подключён"))
-        else current.prompt(text)
+    fun prompt(text: String) {
+        main.post {
+            val current = link
+            if (current == null) emit(obj("error").put("message", "агент ещё не подключён"))
+            else current.prompt(text)
+        }
     }
 
-    fun cancel() = post { link?.cancel() }
+    fun cancel() { main.post { link?.cancel() } }
 
-    fun answer(id: String, allow: Boolean, always: Boolean, instead: String?) = post {
-        val current = link ?: return@post
-        val handled = current.answer(id, allow, always, instead)
-        if (!allow && instead != null && !handled) current.prompt(instead)
+    fun answer(id: String, allow: Boolean, always: Boolean, instead: String?) {
+        main.post {
+            val current = link ?: return@post
+            val handled = current.answer(id, allow, always, instead)
+            if (!allow && instead != null && !handled) current.prompt(instead)
+        }
     }
 
-    fun answerQuestion(id: String, answer: String?) = post { link?.answerQuestion(id, answer) }
+    fun answerQuestion(id: String, answer: String?) {
+        main.post { link?.answerQuestion(id, answer) }
+    }
 
     /** Starts upstream Speech. The caller must request RECORD_AUDIO first. */
     fun listen(quietStopMs: Long) {
         main.post {
             val app = context ?: return@post
             ensureAudio()
-            speaker?.stop() // never feed the agent's reply back into the microphone
+            speaker?.stop() // don't feed the agent's reply back into the microphone
             val s = speech ?: return@post
             s.start(hold = true, quietStop = quietStopMs, waitStop = quietStopMs) { heard ->
                 if (heard.isNotBlank()) {
                     emit(obj("dictation").put("text", heard))
                     prompt(heard)
-                } else {
-                    emit(obj("dictation").put("text", ""))
-                }
+                } else emit(obj("dictation").put("text", ""))
             }
             emit(obj("speech").put("state", "listening"))
         }
@@ -176,23 +179,22 @@ class VoiceEngine {
 
     fun close() {
         synchronized(this) {
-            server?.close()
+            try { server?.close() } catch (_: Throwable) {}
             server = null
             port = 0
         }
+        relay?.close()
+        relay = null
         main.post {
+            stopLink()
             speech?.cancel()
             speech = null
             speaker?.stop()
             speaker = null
-        }
-        post {
-            stopLink()
             agent = null
+            resume = null
+            listener = null
         }
-        relay?.close()
-        relay = null
-        listener = null
     }
 
     private fun ensureAudio() {
@@ -220,7 +222,7 @@ class VoiceEngine {
             if (reader.readLine() != "HELLO $token") return
             relay?.close()
             relay = connection
-            post { emit(obj("relay").put("state", "connected")); launchAgent() }
+            main.post { emit(obj("relay").put("state", "connected")); launchAgent() }
             while (true) {
                 val line = reader.readLine() ?: break
                 when {
@@ -228,8 +230,11 @@ class VoiceEngine {
                         val payload = line.substring(2)
                         main.post { link?.read(payload)?.forEach(::handleEvent) }
                     }
-                    line.startsWith("E ") -> post { emit(obj("stderr").put("line", line.substring(2))) }
-                    line.startsWith("X ") -> post { onExit(line.substring(2).trim()) }
+                    line.startsWith("E ") -> main.post { emit(obj("stderr").put("line", line.substring(2))) }
+                    line.startsWith("X ") -> {
+                        val code = line.substring(2).trim()
+                        main.post { onExit(code) }
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -237,7 +242,7 @@ class VoiceEngine {
             connection.close()
             if (relay === connection) {
                 relay = null
-                post { link = null; emit(obj("relay").put("state", "lost")) }
+                main.post { link = null; emit(obj("relay").put("state", "lost")) }
             }
         }
     }
@@ -256,27 +261,27 @@ class VoiceEngine {
         }
         val current = factory { line -> relay?.send("I $line") }
         link = current
-        main.post { speechBuffer.setLength(0) }
+        speechBuffer.setLength(0)
         connection.send("EXEC " + Base64.encodeToString(current.command(resume).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        current.open(resume).forEach(::handleEvent)
         emit(obj("started").put("agent", name))
-        current.open(resume).forEach { event -> main.post { handleEvent(event) } }
     }
 
     private fun stopLink() {
         if (link != null) try { relay?.send("KILL") } catch (_: Throwable) {}
         link = null
-        main.post { speechBuffer.setLength(0); speaker?.stop() }
+        speechBuffer.setLength(0)
+        speaker?.stop()
     }
 
     private fun onExit(code: String) {
+        flushSpeech()
         link = null
-        main.post {
-            flushSpeech()
-            emit(obj("exit").put("code", code))
-        }
+        emit(obj("exit").put("code", code))
     }
 
     private fun handleEvent(event: LinkEvent) {
+        if (event == LinkEvent.ResumeFailed) resume = null
         when (event) {
             is LinkEvent.Text -> {
                 queueSpeech(event.text)
@@ -296,22 +301,14 @@ class VoiceEngine {
             val match = Regex("(?<=[.!?。！？])\\s+|\\n+").find(speechBuffer) ?: break
             val sentence = speechBuffer.substring(0, match.range.first).trim()
             speechBuffer.delete(0, match.range.last + 1)
-            if (sentence.isNotEmpty()) main.post { ensureAudio(); speaker?.speak(sentence) }
+            if (sentence.isNotEmpty()) speaker?.speak(sentence)
         }
     }
 
     private fun flushSpeech() {
         val last = speechBuffer.toString().trim()
         speechBuffer.setLength(0)
-        if (last.isNotEmpty()) main.post { ensureAudio(); speaker?.speak(last) }
-    }
-
-    private fun post(block: () -> Unit) {
-        worker.execute {
-            try { block() } catch (e: Throwable) {
-                emit(obj("error").put("message", e.message ?: e.toString()))
-            }
-        }
+        if (last.isNotEmpty()) speaker?.speak(last)
     }
 
     private fun obj(type: String) = JSONObject().put("t", type)
