@@ -12,6 +12,7 @@ import sys
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("VOICE_RELAY_PORT", "8767"))
+MAX_RECONNECT_WAIT = int(os.environ.get("VOICE_RELAY_WAIT", "600"))
 TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "")
 VOICE_AGENTS = (
     "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent",
@@ -131,6 +132,7 @@ def main():
         sys.exit(2)
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     log("connecting to Android on %s:%d" % (HOST, PORT))
+    unavailable_since = time.monotonic()
     while True:
         try:
             sock = socket.create_connection((HOST, PORT), timeout=3)
@@ -153,12 +155,16 @@ def main():
                     relay.send("A", candidate.encode("utf-8"))
                     break
             log("connected")
+            unavailable_since = time.monotonic()
             relay.serve()
             log("connection lost")
             sock.close()
         except KeyboardInterrupt:
             break
-        except OSError:
+        except OSError as error:
+            if time.monotonic() - unavailable_since >= MAX_RECONNECT_WAIT:
+                log("Android Voice host unavailable for %d seconds; exiting." % MAX_RECONNECT_WAIT)
+                break
             time.sleep(2)
 
 if __name__ == "__main__":
