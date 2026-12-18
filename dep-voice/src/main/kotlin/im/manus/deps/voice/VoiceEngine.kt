@@ -273,7 +273,6 @@ class VoiceEngine {
         }
         relay?.close()
         relay = null
-        io.shutdownNow()
         main.post {
             stopLink()
             speech?.cancel()
