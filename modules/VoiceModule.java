@@ -508,14 +508,21 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (activity == null) return;
         String id = o.optString("id");
         String detail = o.optString("verb") + ": " + o.optString("what") + "\n" + o.optString("detail");
-        EditText alternative = new EditText(activity);
-        alternative.setHint("Что сделать вместо этого? (необязательно)");
         LinearLayout box = new LinearLayout(activity);
-        box.setPadding(dp(16), dp(4), dp(16), dp(4));
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView description = new TextView(activity);
+        description.setText(detail);
+        description.setTextColor(Color.WHITE);
+        description.setTextSize(16);
+        box.addView(description, new LinearLayout.LayoutParams(-1, -2));
+        EditText alternative = new EditText(activity);
+        alternative.setTextColor(Color.WHITE);
+        alternative.setHintTextColor(0xffaaaaaa);
+        alternative.setHint("Что сделать вместо этого? (необязательно)");
         box.addView(alternative, new LinearLayout.LayoutParams(-1, -2));
         new AlertDialog.Builder(activity)
             .setTitle("Агент запрашивает разрешение")
-            .setMessage(detail)
             .setView(box)
             .setPositiveButton("Разрешить", (d, w) -> answer(id, true, false, null))
             .setNeutralButton("Всегда", (d, w) -> answer(id, true, true, null))
