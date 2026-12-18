@@ -1,0 +1,56 @@
+name: Sync upstream omalauncher Voice
+
+on:
+  schedule:
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ github.token }}
+      - name: Check upstream release
+        id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(curl -fsSL https://api.github.com/repos/SimonSchubert/omalauncher/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+          current="$(awk 'NR==1 {print $1}' dep-voice/UPSTREAM_VERSION)"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          if [ "$latest" = "$current" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download upstream Voice sources
+        if: steps.upstream.outputs.changed == 'true'
+        run: bash scripts/update-voice-upstream.sh "${{ steps.upstream.outputs.latest }}"
+      - name: Open update pull request
+        if: steps.upstream.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.upstream.outputs.latest }}"
+          branch="sync/omalauncher-voice-${tag}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add dep-voice
+          git commit -m "Sync Voice from omalauncher ${tag}"
+          git push --force origin "$branch"
+          existing="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')"
+          if [ -z "$existing" ]; then
+            gh pr create --base main --head "$branch" \
+              --title "Update Voice from omalauncher ${tag}" \
+              --body "Automated source refresh from the upstream omalauncher release ${tag}. The Universal application adapter and Linux relay are kept separate. CI must pass before merging."
+          fi
