@@ -320,7 +320,10 @@ class VoiceEngine {
             if (reader.readLine() != "HELLO $token") return
             relay?.close()
             relay = connection
-            main.post { emit(obj("relay").put("state", "connected")); launchAgent() }
+            main.post {
+                emit(obj("relay").put("state", "connected"))
+                main.postDelayed({ if (link == null) launchAgent() }, 800L)
+            }
             while (true) {
                 val line = reader.readLine() ?: break
                 when {
@@ -329,6 +332,7 @@ class VoiceEngine {
                         main.post { link?.read(payload)?.forEach(::handleEvent) }
                     }
                     line.startsWith("E ") -> main.post { emit(obj("stderr").put("line", line.substring(2))) }
+                    line.startsWith("A ") -> main.post { emit(obj("default_agent").put("name", line.substring(2).trim())) }
                     line.startsWith("X ") -> {
                         val code = line.substring(2).trim()
                         main.post { onExit(code) }
