@@ -380,7 +380,10 @@ class VoiceEngine {
 
     private fun flushPendingPrompts() {
         if (!agentReady || link == null || attaching > 0) return
-        while (pendingPrompts.isNotEmpty()) sendPrompt(pendingPrompts.removeFirst())
+        while (pendingPrompts.isNotEmpty()) {
+            val queued = pendingPrompts.removeFirst()
+            if (queued.isNotBlank() || pendingAttachments.isNotEmpty()) sendPrompt(queued)
+        }
     }
 
     private fun sendPrompt(text: String) {
