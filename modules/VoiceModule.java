@@ -466,6 +466,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         } else if ("attachment_pending".equals(type)) {
             setStatus("Обрабатываю изображение…");
         } else if ("attachment".equals(type)) {
+            if ("picture".equals(o.optString("kind"))) append("\n[Фото прикреплено]\n");
             setStatus("Вложение прикреплено. Можно отправлять.");
         } else if ("attachment_error".equals(type)) {
             setStatus("Не удалось прикрепить: " + o.optString("message"));
