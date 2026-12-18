@@ -256,7 +256,7 @@ class VoiceEngine {
         }
         val current = factory { line -> relay?.send("I $line") }
         link = current
-        speechBuffer.setLength(0)
+        main.post { speechBuffer.setLength(0) }
         connection.send("EXEC " + Base64.encodeToString(current.command(resume).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
         emit(obj("started").put("agent", name))
         current.open(resume).forEach { event -> main.post { handleEvent(event) } }
