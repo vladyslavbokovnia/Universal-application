@@ -162,7 +162,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
 
         LinearLayout controls = new LinearLayout(context);
         controls.setOrientation(LinearLayout.HORIZONTAL);
-        Button mic = button(context, "🎙 ГОВОРИТЬ");
+        Button mic = button(context, "ГОВОРИТЬ");
         Button send = button(context, "Отправить");
         Button stop = button(context, "Стоп");
         controls.addView(mic, new LinearLayout.LayoutParams(0, dp(68), 1.4f));
