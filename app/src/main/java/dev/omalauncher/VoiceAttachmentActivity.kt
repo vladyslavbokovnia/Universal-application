@@ -24,6 +24,7 @@ class VoiceAttachmentActivity : Activity() {
         try {
             startActivityForResult(pick, PICK_IMAGE)
         } catch (error: Throwable) {
+            voiceEngine = null
             Toast.makeText(this, "Не удалось открыть выбор изображения", Toast.LENGTH_LONG).show()
             finish()
         }
@@ -37,11 +38,12 @@ class VoiceAttachmentActivity : Activity() {
             return
         }
         val uri: Uri? = if (resultCode == RESULT_OK) data?.data else null
+        val engine = voiceEngine
+        voiceEngine = null
         if (uri != null) {
             try {
-                val engine = voiceEngine ?: throw IllegalStateException("Voice engine не подключён")
-                voiceEngine = null
-                engine.javaClass.getMethod("attachImage", Uri::class.java).invoke(engine, uri)
+                val target = engine ?: throw IllegalStateException("Voice engine не подключён")
+                target.javaClass.getMethod("attachImage", Uri::class.java).invoke(target, uri)
                 Toast.makeText(this, "Изображение добавлено к следующему сообщению", Toast.LENGTH_SHORT).show()
             } catch (error: Throwable) {
                 Toast.makeText(this, "Не удалось передать изображение в Voice", Toast.LENGTH_LONG).show()
