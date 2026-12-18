@@ -19,6 +19,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -133,6 +134,18 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         agentPicker.setAdapter(adapter);
         int selected = Arrays.asList(AGENTS).indexOf(currentAgent);
         agentPicker.setSelection(Math.max(0, selected));
+        agentPicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= AGENTS.length) return;
+                String chosen = AGENTS[position];
+                if (!chosen.equals(currentAgent)) {
+                    currentAgent = chosen;
+                    prefs.edit().putString("agent", currentAgent).apply();
+                    if (transcript != null) transcript.setText(prefs.getString("transcript:" + currentAgent, "Диалог появится здесь."));
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
         root.addView(agentPicker, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout actions = new LinearLayout(context);
@@ -149,7 +162,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         transcript.setTextColor(Color.WHITE);
         transcript.setTextSize(16);
         transcript.setPadding(dp(8), dp(8), dp(8), dp(8));
-        transcript.setText(prefs.getString("transcript", "Диалог появится здесь."));
+        transcript.setText(prefs.getString("transcript:" + currentAgent, "Диалог появится здесь."));
         scroll.addView(transcript);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, 0, 1);
         scrollLp.topMargin = dp(8);
@@ -467,10 +480,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (transcript == null) return;
         transcript.append(text);
         if (prefs != null) {
-            String saved = prefs.getString("transcript", "");
+            String saved = prefs.getString("transcript:" + currentAgent, "");
             String next = saved + text;
             if (next.length() > 30000) next = next.substring(next.length() - 30000);
-            prefs.edit().putString("transcript", next).apply();
+            prefs.edit().putString("transcript:" + currentAgent, next).apply();
         }
         if (transcript.getParent() instanceof ScrollView) {
             ScrollView scroll = (ScrollView) transcript.getParent();
