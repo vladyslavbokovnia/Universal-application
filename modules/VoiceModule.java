@@ -58,6 +58,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent", "omp", "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode", "agy", "hermes", "pi"
     };
 
+    private static volatile boolean crashRecorderInstalled;
+
     private Context service;
     private Activity activity;
     private Handler main;
@@ -79,7 +81,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private volatile String lastStage = "модуль загружен, подключение не запускалось";
 
     @Override public String getName() { return "Voice"; }
-    @Override public int getVersion() { return 2; }
+    @Override public int getVersion() { return 3; }
     @Override public String getDescription() { return "Голосовой диалог с агентами omalauncher: распознавание, TTS, сессии и подтверждения"; }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -88,6 +90,35 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         main = new Handler(Looper.getMainLooper());
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         currentAgent = prefs.getString("agent", "kiro-cli");
+        installCrashRecorder(context);
+    }
+
+    /**
+     * Records the stack of the last uncaught Java exception of the app into prefs (synchronously, the process dies right after),
+     * so the next diagnostics report can show why the app fell. Native crashes (SIGSEGV) are not visible this way.
+     */
+    private void installCrashRecorder(Context c) {
+        if (crashRecorderInstalled) return;
+        crashRecorderInstalled = true;
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        final SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            try {
+                StringBuilder sb = new StringBuilder();
+                sb.append("поток ").append(thread.getName()).append(": ");
+                Throwable t = error;
+                int depth = 0;
+                while (t != null && depth < 4) {
+                    sb.append(depth == 0 ? "" : "\nПричина: ").append(t);
+                    StackTraceElement[] st = t.getStackTrace();
+                    for (int i = 0; i < st.length && i < 14; i++) sb.append("\n    at ").append(st[i]);
+                    t = t.getCause();
+                    depth++;
+                }
+                p.edit().putString("lastCrash", sb.toString()).putLong("lastCrashAt", System.currentTimeMillis()).commit();
+            } catch (Throwable ignored) { }
+            if (previous != null) previous.uncaughtException(thread, error);
+        });
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) { }
@@ -117,6 +148,22 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     public String diagnosticsReport() {
         StringBuilder sb = new StringBuilder();
         sb.append("Voice v").append(getVersion()).append('\n');
+        try {
+            Context pc = service != null ? service : (activity != null ? activity : Deps.app());
+            if (pc != null) {
+                SharedPreferences p = pc.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                String crash = p.getString("lastCrash", "");
+                if (!crash.isEmpty()) {
+                    String when = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                        .format(new java.util.Date(p.getLong("lastCrashAt", 0L)));
+                    sb.append("ПОСЛЕДНИЙ СБОЙ ПРИЛОЖЕНИЯ (").append(when).append("):\n").append(crash).append('\n');
+                } else {
+                    sb.append("Сбоев Java не записано (нативный сбой этим способом не виден)\n");
+                }
+            }
+        } catch (Throwable t) {
+            sb.append("Сбой: не удалось прочитать запись: ").append(t).append('\n');
+        }
         sb.append("Этап: ").append(lastStage).append('\n');
         sb.append("Статус на экране: ").append(lastStatus.isEmpty() ? "(пусто)" : lastStatus).append('\n');
         sb.append("Последняя ошибка: ").append(lastError).append('\n');
@@ -166,6 +213,16 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         StackTraceElement[] st = c.getStackTrace();
         for (int i = 0; i < st.length && i < 8; i++) sb.append("\n    at ").append(st[i]);
         return sb.toString();
+    }
+
+    /** Engine events arrive on the main thread; an exception here must not kill the app. */
+    private void safeEvent(String raw) {
+        try {
+            onEvent(raw);
+        } catch (Throwable error) {
+            lastError = "[onEvent] " + describe(error);
+            setStatus("Voice: ошибка обработки события: " + error);
+        }
     }
 
     @Override public View createMainView(Context context) {
@@ -317,12 +374,13 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
                 lastStage = "подключение: dep-voice на устройстве, создаю VoiceEngine";
                 Object e = Deps.create(activity, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
                 lastStage = "подключение: VoiceEngine создан, открываю порт " + PORT;
-                Consumer<String> events = value -> main.post(() -> onEvent(value));
+                Consumer<String> events = value -> main.post(() -> safeEvent(value));
                 e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
                     .invoke(e, activity.getApplicationContext(), PORT, token(), events);
                 engine = e;
-                lastStage = "подключение: порт открыт, жду Linux relay";
+                lastStage = "подключение: порт открыт, применяю настройки (здесь создаются Speaker/Speech)";
                 applySettings();
+                lastStage = "подключение: порт открыт, жду Linux relay";
                 main.post(() -> {
                     connecting = false;
                     setStatus("Порт открыт. Запустите relay в Linux omalauncher.");
@@ -503,7 +561,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
                 lastStage = "загрузка движка для настроек: создаю VoiceEngine";
                 Object e = Deps.create(c, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
                 lastStage = "загрузка движка для настроек: открываю порт " + PORT;
-                Consumer<String> events = value -> main.post(() -> onEvent(value));
+                Consumer<String> events = value -> main.post(() -> safeEvent(value));
                 e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
                     .invoke(e, c.getApplicationContext(), PORT, token(), events);
                 engine = e;
