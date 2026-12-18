@@ -42,6 +42,7 @@ class VoiceAttachmentActivity : Activity() {
         voiceEngine = null
         if (uri != null) {
             try {
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Throwable) {}
                 val target = engine ?: throw IllegalStateException("Voice engine не подключён")
                 target.javaClass.getMethod("attachImage", Uri::class.java).invoke(target, uri)
                 Toast.makeText(this, "Изображение добавлено к следующему сообщению", Toast.LENGTH_SHORT).show()
