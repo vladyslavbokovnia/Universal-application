@@ -58,6 +58,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     };
 
     private static volatile boolean crashRecorderInstalled;
+    /** Сверка dep-voice с релизом делается один раз за запуск приложения. */
+    private static volatile boolean depChecked;
 
     private Context service;
     private Activity activity;
@@ -78,9 +80,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private volatile String lastError = "нет";
     private volatile String lastEvent = "нет";
     private volatile String lastStage = "модуль загружен, подключение не запускалось";
+    private volatile String lastDepCheck = "не проводилась";
 
     @Override public String getName() { return "Voice"; }
-    @Override public int getVersion() { return 4; }
+    @Override public int getVersion() { return 5; }
     @Override public String getDescription() { return "Голосовой диалог с агентами omalauncher: распознавание, TTS, сессии и подтверждения"; }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -170,6 +173,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             .append(", подключение идёт: ").append(connecting).append('\n');
         sb.append("Порт relay: ").append(PORT).append(", агент: ").append(currentAgent)
             .append(", активный: ").append(activeAgent).append('\n');
+        sb.append("Сверка dep-voice с релизом: ").append(lastDepCheck).append('\n');
         sb.append("ABI устройства: ").append(Arrays.toString(Build.SUPPORTED_ABIS)).append('\n');
         Context c = service != null ? service : (activity != null ? activity : Deps.app());
         if (c == null) {
@@ -211,6 +215,23 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         StackTraceElement[] st = c.getStackTrace();
         for (int i = 0; i < st.length && i < 8; i++) sb.append("\n    at ").append(st[i]);
         return sb.toString();
+    }
+
+    /**
+     * Сверяет dep-voice.apk с релизом latest (по SHA-256) и заменяет файл, если он отличается. Один раз за запуск.
+     * Вызывается до создания VoiceEngine, пока загрузчик зависимости ещё не закеширован, поэтому новый код подхватывается
+     * сразу. Если движок уже загружен, замена вступит в силу только после перезапуска приложения. Сбой сети не мешает
+     * подключению: остаётся прежний файл.
+     */
+    private void refreshDep(Context c) {
+        if (depChecked || engine != null) return;
+        depChecked = true;
+        try {
+            boolean changed = Deps.update(c, "voice", null, true);
+            lastDepCheck = changed ? "файл заменён новой версией из релиза" : "версия совпадает с релизом";
+        } catch (Throwable t) {
+            lastDepCheck = "не удалась (используется файл на устройстве): " + t;
+        }
     }
 
     /** Engine events arrive on the main thread; an exception here must not kill the app. */
@@ -369,6 +390,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         new Thread(() -> {
             try {
                 Deps.ensure(activity, "voice", null);
+                lastStage = "подключение: сверка dep-voice с релизом";
+                refreshDep(activity);
                 lastStage = "подключение: dep-voice на устройстве, создаю VoiceEngine";
                 Object e = Deps.create(activity, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
                 lastStage = "подключение: VoiceEngine создан, открываю порт " + PORT;
@@ -556,6 +579,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         new Thread(() -> {
             try {
                 Deps.ensure(c, "voice", null);
+                lastStage = "загрузка движка для настроек: сверка dep-voice с релизом";
+                refreshDep(c);
                 lastStage = "загрузка движка для настроек: создаю VoiceEngine";
                 Object e = Deps.create(c, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
                 lastStage = "загрузка движка для настроек: открываю порт " + PORT;
@@ -814,6 +839,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         items.add(SettingItem.action("deleteModels", "Удалить офлайн-модели", "Освободить память телефона"));
         items.add(SettingItem.monitor("modelStatus", "Состояние офлайн-моделей", "Показывает загрузку Parakeet и Supertonic"));
         items.add(SettingItem.action("copyRelay", "Скопировать команду Linux", "Запустить мост в терминале omalauncher"));
+        items.add(SettingItem.action("updateVoiceDep", "Обновить dep-voice", "Сверить голосовой модуль с релизом и заменить; после ✅🧩 перезапустите приложение"));
         return items;
     }
 
@@ -821,6 +847,13 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (prefs == null) return;
         if ("agentIndex".equals(key)) { currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))]; prefs.edit().putString("agent", currentAgent).putBoolean("agentUserSelected", true).apply(); }
         if ("copyRelay".equals(key)) copyRelayCommand();
+        if ("updateVoiceDep".equals(key)) {
+            Context c = service != null ? service : activity;
+            if (c != null) {
+                Deps.updateAsync(c, "voice");
+                Toast.makeText(c, "Обновляю dep-voice. После ✅🧩 полностью перезапустите приложение.", Toast.LENGTH_LONG).show();
+            }
+        }
         if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Parakeet.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadParakeet", new Class<?>[0]); });
         if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Supertonic.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadSupertonic", new Class<?>[0]); });
         if ("deleteModels".equals(key)) loadEngineForSettings(() -> {
