@@ -294,9 +294,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             startAgent(prefs.getString("session:" + next, null));
         }
         if (activity != null) VoiceForegroundService.active(activity);
-        long pause = prefs.getInt("pause", 18) * 100L;
-        invoke(engine, "listen", new Class<?>[]{long.class}, pause);
-        setStatus("Слушаю…");
+        long[] pauses = new long[]{30_000L, 1_000L, 2_000L, 4_000L};
+        int pauseIndex = prefs.getInt("pause", 0);
+        if (pauseIndex < 0 || pauseIndex >= pauses.length) pauseIndex = 0;
+        invoke(engine, "toggleListen", new Class<?>[]{long.class}, pauses[pauseIndex]);
     }
 
     private int attachmentCount() {
@@ -353,7 +354,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
 
     private void stopVoice() {
         if (engine == null) return;
-        invoke(engine, "stopListening", new Class<?>[0]);
+        invoke(engine, "cancelListening", new Class<?>[0]);
         invoke(engine, "stopSpeaking", new Class<?>[0]);
         invoke(engine, "cancel", new Class<?>[0]);
         if (activity != null) VoiceForegroundService.idle(activity);
@@ -477,6 +478,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             setStatus("Вложение прикреплено. Можно отправлять.");
         } else if ("attachment_error".equals(type)) {
             setStatus("Не удалось прикрепить: " + o.optString("message"));
+        } else if ("speech".equals(type)) {
+            setStatus("stopping".equals(o.optString("state")) ? "Отправляю распознанную речь…" : "Слушаю…");
         } else if ("dictation".equals(type)) {
             String heard = o.optString("text");
             if (!heard.isEmpty()) append("\nВы: " + heard + "\n");
@@ -656,7 +659,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             Arrays.asList(AGENTS), Math.max(0, Math.min(AGENTS.length - 1, prefs == null ? 10 : prefs.getInt("agentIndex", 10)))));
         items.add(SettingItem.text("language", "Язык", "Язык распознавания и синтеза, например ru или en", "ru"));
         items.add(SettingItem.text("voice", "Голос Android TTS", "Необязательно: точное имя системного голоса; пусто — голос по умолчанию", ""));
-        items.add(SettingItem.slider("pause", "Пауза перед отправкой, 0,1 с", "Автоматически отправлять распознанную фразу после паузы", 5, 50, 1, 18));
+        int pauseIndex = prefs == null ? 0 : prefs.getInt("pause", 0);
+        if (pauseIndex < 0 || pauseIndex > 3) pauseIndex = 0;
+        items.add(SettingItem.choice("pause", "Автоотправка после тишины", "0 означает 30 секунд; можно остановить запись повторным нажатием микрофона",
+            Arrays.asList("30 секунд", "1 секунда", "2 секунды", "4 секунды"), pauseIndex));
         items.add(SettingItem.slider("rate", "Скорость TTS, %", "Скорость системного или офлайн-голоса", 50, 200, 5, 100));
         items.add(SettingItem.choice("speechMode", "Распознавание", "Parakeet работает локально, без интернета; модель около 670 МБ",
             Arrays.asList("Системное Android", "Parakeet офлайн"), 0));
