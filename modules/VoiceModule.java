@@ -72,9 +72,14 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private String currentAgent = "kiro-cli";
     private String activeAgent;
     private boolean connecting;
+    // Diagnostics state (see diagnosticsReport)
+    private volatile String lastStatus = "";
+    private volatile String lastError = "нет";
+    private volatile String lastEvent = "нет";
+    private volatile String lastStage = "модуль загружен, подключение не запускалось";
 
     @Override public String getName() { return "Voice"; }
-    @Override public int getVersion() { return 1; }
+    @Override public int getVersion() { return 2; }
     @Override public String getDescription() { return "Голосовой диалог с агентами omalauncher: распознавание, TTS, сессии и подтверждения"; }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -103,6 +108,64 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         else if ("connect".equals(action)) connect();
         else if ("monitor:modelStatus".equals(data.get("command"))) return modelMonitor();
         return null;
+    }
+
+    /**
+     * Picked up by the host's DiagnosticsCollector through reflection (no interface needed).
+     * Never prints the relay token.
+     */
+    public String diagnosticsReport() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Voice v").append(getVersion()).append('\n');
+        sb.append("Этап: ").append(lastStage).append('\n');
+        sb.append("Статус на экране: ").append(lastStatus.isEmpty() ? "(пусто)" : lastStatus).append('\n');
+        sb.append("Последняя ошибка: ").append(lastError).append('\n');
+        sb.append("Последнее событие движка/relay: ").append(lastEvent).append('\n');
+        sb.append("Движок: ").append(engine != null ? "загружен" : "не загружен")
+            .append(", подключение идёт: ").append(connecting).append('\n');
+        sb.append("Порт relay: ").append(PORT).append(", агент: ").append(currentAgent)
+            .append(", активный: ").append(activeAgent).append('\n');
+        sb.append("ABI устройства: ").append(Arrays.toString(Build.SUPPORTED_ABIS)).append('\n');
+        Context c = service != null ? service : (activity != null ? activity : Deps.app());
+        if (c == null) {
+            sb.append("Контекст недоступен: init() не вызывался\n");
+            return sb.toString();
+        }
+        try {
+            boolean installed = Deps.installed(c, "voice");
+            sb.append("dep-voice: ").append(installed ? Deps.state(c, "voice") : "не скачана").append('\n');
+            java.io.File f = Deps.file(c, "voice");
+            if (f.isFile()) {
+                sb.append("файл ").append(f.getName()).append(": ").append(f.length()).append(" байт, ")
+                    .append(f.canWrite() ? "доступен для записи (ожидается только чтение)" : "только чтение").append('\n');
+            }
+        } catch (Throwable t) {
+            sb.append("dep-voice: ошибка проверки: ").append(t).append('\n');
+        }
+        try {
+            boolean mic = Build.VERSION.SDK_INT < 23
+                || c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            sb.append("Доступ к микрофону: ").append(mic ? "есть" : "нет").append('\n');
+        } catch (Throwable t) {
+            sb.append("Доступ к микрофону: не удалось проверить: ").append(t).append('\n');
+        }
+        try {
+            if (engine != null) {
+                String raw = (String) engine.getClass().getMethod("modelStatus").invoke(engine);
+                sb.append("modelStatus: ").append(raw).append('\n');
+            }
+        } catch (Throwable t) {
+            sb.append("modelStatus: ").append(describe(t)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String describe(Throwable error) {
+        Throwable c = error.getCause() == null ? error : error.getCause();
+        StringBuilder sb = new StringBuilder(String.valueOf(c));
+        StackTraceElement[] st = c.getStackTrace();
+        for (int i = 0; i < st.length && i < 8; i++) sb.append("\n    at ").append(st[i]);
+        return sb.toString();
     }
 
     @Override public View createMainView(Context context) {
@@ -246,15 +309,19 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             return;
         }
         connecting = true;
+        lastStage = "подключение: загрузка dep-voice";
         setStatus("Загружаю голосовой модуль…");
         new Thread(() -> {
             try {
                 Deps.ensure(activity, "voice", null);
+                lastStage = "подключение: dep-voice на устройстве, создаю VoiceEngine";
                 Object e = Deps.create(activity, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
+                lastStage = "подключение: VoiceEngine создан, открываю порт " + PORT;
                 Consumer<String> events = value -> main.post(() -> onEvent(value));
                 e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
                     .invoke(e, activity.getApplicationContext(), PORT, token(), events);
                 engine = e;
+                lastStage = "подключение: порт открыт, жду Linux relay";
                 applySettings();
                 main.post(() -> {
                     connecting = false;
@@ -265,6 +332,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             } catch (Throwable error) {
                 connecting = false;
                 Throwable cause = error.getCause() == null ? error : error.getCause();
+                lastError = "[" + lastStage + "] " + describe(error);
                 main.post(() -> setStatus("Ошибка Voice: " + cause));
             }
         }, "VoiceModule-start").start();
@@ -428,18 +496,23 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         final Context c = service != null ? service : activity;
         if (c == null || connecting) return;
         connecting = true;
+        lastStage = "загрузка движка для настроек: dep-voice";
         new Thread(() -> {
             try {
                 Deps.ensure(c, "voice", null);
+                lastStage = "загрузка движка для настроек: создаю VoiceEngine";
                 Object e = Deps.create(c, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
+                lastStage = "загрузка движка для настроек: открываю порт " + PORT;
                 Consumer<String> events = value -> main.post(() -> onEvent(value));
                 e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
                     .invoke(e, c.getApplicationContext(), PORT, token(), events);
                 engine = e;
+                lastStage = "движок загружен, порт открыт";
                 applySettings();
                 main.post(() -> { connecting = false; after.run(); });
             } catch (Throwable error) {
                 connecting = false;
+                lastError = "[" + lastStage + "] " + describe(error);
                 main.post(() -> setStatus("Ошибка Voice: " + (error.getCause() == null ? error : error.getCause())));
             }
         }, "VoiceModule-settings").start();
@@ -449,6 +522,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         JSONObject o;
         try { o = new JSONObject(raw); } catch (Throwable ignored) { return; }
         String type = o.optString("t");
+        if (!"text".equals(type)) {
+            String detail = o.optString("message", o.optString("state", o.optString("name", "")));
+            lastEvent = type + (detail.isEmpty() ? "" : ": " + detail);
+        }
         if ("default_agent".equals(type)) {
             String preferred = o.optString("name");
             if (!prefs.getBoolean("agentUserSelected", false)) {
@@ -522,6 +599,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         } else if ("retrying".equals(type)) {
             setStatus("Повторное подключение: " + o.optString("error"));
         } else if ("failed".equals(type) || "error".equals(type)) {
+            lastError = "[событие " + type + "] " + o.optString("message");
             if (activity != null) VoiceForegroundService.idle(activity);
             if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Voice: " + o.optString("message"));
@@ -632,6 +710,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     }
 
     private void setStatus(String text) {
+        lastStatus = text == null ? "" : text;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             if (status != null) status.setText(text);
         } else if (main != null) {
@@ -655,7 +734,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         final Context copyContext = activity != null ? activity : service;
         if (copyContext == null) return;
         String command = "mkdir -p ~/.local/bin && curl -fsSL " +
-            "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/feature/full-voice-port/linux/voice-relay.py " +
+            "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/main/linux/voice-relay.py " +
             "-o ~/.local/bin/voice-relay.py && VOICE_RELAY_TOKEN=" + token() +
             " python3 ~/.local/bin/voice-relay.py";
         ClipboardManager clipboard = (ClipboardManager) copyContext.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -666,7 +745,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private void invoke(Object target, String name, Class<?>[] types, Object... args) {
         if (target == null) return;
         try { target.getClass().getMethod(name, types).invoke(target, args); }
-        catch (Throwable error) { setStatus("Voice: " + error.getMessage()); }
+        catch (Throwable error) {
+            lastError = "[invoke " + name + "] " + describe(error);
+            setStatus("Voice: " + error.getMessage());
+        }
     }
 
     @Override public List<SettingItem> getSettingsSchema() {
