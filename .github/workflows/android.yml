@@ -3,6 +3,8 @@ name: Build Universal Host and Modules
 on:
   push:
     branches: [ "main", "feature/full-voice-port" ]
+  pull_request:
+    branches: [ "main" ]
   workflow_dispatch:
 
 permissions:
@@ -61,8 +63,10 @@ jobs:
       run: |
         set -euo pipefail
         mkdir -p dep-voice/libs
-        curl -fL --retry 3 -o dep-voice/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"
-        echo "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4  dep-voice/libs/sherpa-onnx.aar" | sha256sum -c -
+        version="$(cat dep-voice/SHERPA_VERSION)"
+        digest="$(cat dep-voice/SHERPA_SHA256)"
+        curl -fL --retry 3 -o dep-voice/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/sherpa-onnx-static-link-onnxruntime-${version}.aar"
+        echo "${digest}  dep-voice/libs/sherpa-onnx.aar" | sha256sum -c -
     - name: Build APK and dependency containers
       shell: bash
       run: |
@@ -177,7 +181,7 @@ jobs:
         # сумма остаётся прежней (иначе приложение считает зависимость устаревшей после каждой сборки).
         # deps_hash.txt в релизе: строка «имя хэш-исходников» на каждую зависимость.
         SHERPA="$(grep -o 'sherpa-onnx/releases/download/[^/]*' .github/workflows/android.yml | head -n 1 || true)"
-        VOICE_SHERPA="sherpa-onnx-static-link-onnxruntime-2.0.3.aar:7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
+        VOICE_SHERPA="sherpa-onnx-static-link-onnxruntime-$(cat dep-voice/SHERPA_VERSION).aar:$(cat dep-voice/SHERPA_SHA256)"
         mkdir -p prev_deps
         gh release download latest --pattern deps_hash.txt --dir prev_deps --clobber 2>/dev/null || true
         : > release_files/deps_hash.txt
