@@ -1,4 +1,4 @@
-Отправлено: 2026-12-18 06:50:52 UTC
+Отправлено: 2026-12-18 07:07:24 UTC
 Universal host 1.3 · Android 11 · alps HiBreak
 
 ######## Аудиоплеер v29 ########
@@ -84,8 +84,8 @@ GPT & Partition:
   --parttype PARTTYPE   Partition type (user/boot1/rpmb/lu0 etc.)
   --skip SKIP           Skip partitions (comma separated names)
 
-######## Voice v4 ########
-Voice v4
+######## Voice v5 ########
+Voice v5
 ПОСЛЕДНИЙ СБОЙ ПРИЛОЖЕНИЯ (2026-12-17 18:58:50):
 поток main: java.lang.NoSuchMethodError: No static method limitedParallelism$default(Lkotlinx/coroutines/CoroutineDispatcher;ILjava/lang/String;ILjava/lang/Object;)Lkotlinx/coroutines/CoroutineDispatcher; in class Lkotlinx/coroutines/CoroutineDispatcher; or its super classes (declaration of 'kotlinx.coroutines.CoroutineDispatcher' appears in /data/app/~~gevncnsd1M8hcSSdDDbNfw==/im.manus.universalhost-9xxJyjOOLqzXbOewbjcFkQ==/base.apk)
     at dev.omalauncher.voice.Speaker.<init>(Speaker.kt:31)
@@ -105,12 +105,13 @@ Voice v4
 Последняя ошибка: [подключение: VoiceEngine создан, открываю порт 8767] java.lang.NoSuchMethodException: im.manus.deps.voice.VoiceEngine.open [class android.content.Context, int, interface java.util.function.Consumer]
     at java.lang.Class.getMethod(Class.java:2072)
     at java.lang.Class.getMethod(Class.java:1693)
-    at im.manus.plugins.VoiceModule.lambda$connect$14$im-manus-plugins-VoiceModule(VoiceModule.java:376)
+    at im.manus.plugins.VoiceModule.lambda$connect$14$im-manus-plugins-VoiceModule(VoiceModule.java:399)
     at im.manus.plugins.VoiceModule$23.run(D8$$SyntheticClass:0)
     at java.lang.Thread.run(Thread.java:923)
 Последнее событие движка/relay: нет
 Движок: не загружен, подключение идёт: false
 Порт relay: 8767, агент: kiro-cli, активный: null
+Сверка dep-voice с релизом: версия совпадает с релизом
 ABI устройства: [arm64-v8a, armeabi-v7a, armeabi]
 dep-voice: скачана, 27 МБ
 файл dep-voice.apk: 28003901 байт, только чтение
