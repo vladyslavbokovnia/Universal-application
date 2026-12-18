@@ -460,6 +460,12 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         } else if ("waiting".equals(type)) {
             if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Жду Linux relay для " + o.optString("agent"));
+        } else if ("attachment_pending".equals(type)) {
+            setStatus("Обрабатываю изображение…");
+        } else if ("attachment".equals(type)) {
+            setStatus("Вложение прикреплено. Можно отправлять.");
+        } else if ("attachment_error".equals(type)) {
+            setStatus("Не удалось прикрепить: " + o.optString("message"));
         } else if ("dictation".equals(type)) {
             String heard = o.optString("text");
             if (!heard.isEmpty()) append("\nВы: " + heard + "\n");
