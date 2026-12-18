@@ -35,6 +35,7 @@ import im.manus.universalhost.IPlugin;
 import im.manus.universalhost.IMainViewProvider;
 import im.manus.universalhost.ISettingsProvider;
 import im.manus.universalhost.SettingItem;
+import im.manus.universalhost.VoiceForegroundService;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -292,6 +293,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             String next = selectedAgent();
             startAgent(prefs.getString("session:" + next, null));
         }
+        if (activity != null) VoiceForegroundService.active(activity);
         long pause = prefs.getInt("pause", 18) * 100L;
         invoke(engine, "listen", new Class<?>[]{long.class}, pause);
         setStatus("Слушаю…");
@@ -344,6 +346,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         }
         append(text.isEmpty() ? "\nВы: [вложение]\n" : "\nВы: " + text + "\n");
         input.setText("");
+        if (activity != null) VoiceForegroundService.active(activity);
         invoke(engine, "prompt", new Class<?>[]{String.class}, text);
         setStatus("Агент отвечает…");
     }
@@ -353,6 +356,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         invoke(engine, "stopListening", new Class<?>[0]);
         invoke(engine, "stopSpeaking", new Class<?>[0]);
         invoke(engine, "cancel", new Class<?>[0]);
+        if (activity != null) VoiceForegroundService.idle(activity);
         if (root != null) root.setKeepScreenOn(false);
         setStatus("Остановлено.");
     }
@@ -453,9 +457,11 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Готово. Можно говорить или печатать.");
         } else if ("thinking".equals(type)) {
+            if (activity != null) VoiceForegroundService.active(activity);
             if (agentPicker != null) agentPicker.setEnabled(false);
             setStatus("Агент обдумывает ответ…");
         } else if ("working".equals(type)) {
+            if (activity != null) VoiceForegroundService.active(activity);
             if (agentPicker != null) agentPicker.setEnabled(false);
             setStatus("Агент выполняет действие…");
         } else if ("resume_failed".equals(type)) {
@@ -475,11 +481,13 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             String heard = o.optString("text");
             if (!heard.isEmpty()) append("\nВы: " + heard + "\n");
         } else if ("text".equals(type)) {
+            if (activity != null) VoiceForegroundService.active(activity);
             if (agentPicker != null) agentPicker.setEnabled(false);
             String part = o.optString("text");
             currentReply.append(part);
             append(part);
         } else if ("done".equals(type)) {
+            if (activity != null) VoiceForegroundService.idle(activity);
             if (agentPicker != null) agentPicker.setEnabled(true);
             append("\n");
             String error = o.isNull("error") ? "" : o.optString("error");
@@ -495,9 +503,11 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         } else if ("retrying".equals(type)) {
             setStatus("Повторное подключение: " + o.optString("error"));
         } else if ("failed".equals(type) || "error".equals(type)) {
+            if (activity != null) VoiceForegroundService.idle(activity);
             if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Voice: " + o.optString("message"));
         } else if ("exit".equals(type)) {
+            if (activity != null) VoiceForegroundService.idle(activity);
             if (agentPicker != null) agentPicker.setEnabled(true);
             setStatus("Агент завершился, код " + o.optString("code"));
         } else if ("stderr".equals(type)) {
