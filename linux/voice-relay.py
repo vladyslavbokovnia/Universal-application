@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Bridge original omalauncher AgentLink sessions to the Universal application Voice runtime."""
+import base64
+import os
+import signal
+import socket
+import subprocess
+import threading
+import time
+import sys
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("VOICE_RELAY_PORT", "8766"))
+TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "").strip()
+
+def log(message):
+    print("voice-relay: " + message, flush=True)
+
+class Relay:
+    def __init__(self, sock):
+        self.sock = sock
+        self.lock = threading.Lock()
+        self.proc = None
+
+    def send(self, kind, data=b""):
+        try:
+            with self.lock:
+                self.sock.sendall(kind.encode() + b" " + data.rstrip(b"\r\n") + b"\n")
+        except OSError:
+            pass
+
+    def kill(self):
+        proc, self.proc = self.proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            return
+        def hard_stop():
+            time.sleep(2)
+            if proc.poll() is None:
+                try: os.killpg(proc.pid, signal.SIGKILL)
+                except OSError: pass
+        threading.Thread(target=hard_stop, daemon=True).start()
+
+    def pump(self, stream, kind):
+        for line in iter(stream.readline, b""):
+            self.send(kind, line)
+
+    def execute(self, command):
+        self.kill()
+        try:
+            proc = subprocess.Popen(
+                ["/bin/sh", "-c", command],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                start_new_session=True
+            )
+        except OSError as error:
+            self.send("E", str(error).encode())
+            self.send("X", b"127")
+            return
+        self.proc = proc
+        log("agent started: " + command[:80].replace("\n", " "))
+        pumps = [
+            threading.Thread(target=self.pump, args=(proc.stdout, "O"), daemon=True),
+            threading.Thread(target=self.pump, args=(proc.stderr, "E"), daemon=True)
+        ]
+        for thread in pumps: thread.start()
+        def wait():
+            code = proc.wait()
+            for thread in pumps: thread.join(timeout=2)
+            if self.proc is proc:
+                self.proc = None
+                self.send("X", str(code).encode())
+                log("agent exited: " + str(code))
+        threading.Thread(target=wait, daemon=True).start()
+
+    def serve(self):
+        for raw in self.sock.makefile("rb"):
+            line = raw.rstrip(b"\r\n")
+            if line.startswith(b"EXEC "):
+                try: self.execute(base64.b64decode(line[5:]).decode("utf-8"))
+                except Exception as error: self.send("E", ("bad EXEC: " + str(error)).encode())
+            elif line.startswith(b"I "):
+                proc = self.proc
+                if proc and proc.stdin:
+                    try:
+                        proc.stdin.write(line[2:] + b"\n")
+                        proc.stdin.flush()
+                    except (OSError, ValueError): pass
+            elif line == b"KILL":
+                self.kill()
+        self.kill()
+
+def main():
+    if not TOKEN:
+        log("set VOICE_RELAY_TOKEN to the token shown by the Android module")
+        sys.exit(2)
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    log("connecting to Android on %s:%d" % (HOST, PORT))
+    while True:
+        try:
+            sock = socket.create_connection((HOST, PORT), timeout=3)
+            sock.settimeout(None)
+            relay = Relay(sock)
+            relay.send("HELLO", TOKEN.encode())
+            log("connected")
+            relay.serve()
+            log("connection lost")
+            sock.close()
+        except KeyboardInterrupt:
+            break
+        except OSError:
+            time.sleep(2)
+
+if __name__ == "__main__":
+    main()
