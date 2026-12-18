@@ -47,6 +47,12 @@ jobs:
           | xargs -0 sha256sum | sha256sum | cut -d' ' -f1 | tr -d '\n' > host_hash.txt
         cp host_hash.txt app/src/main/assets/host_hash.txt
         echo "Host source hash: $(cat host_hash.txt)"
+    - name: Install Android 34 SDK platform
+      shell: bash
+      run: |
+        set -euo pipefail
+        yes | sdkmanager --licenses >/dev/null
+        sdkmanager "platforms;android-34"
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
     # Библиотека sherpa-onnx для dep-gigaam лежит в релизах проекта k2-fsa, а не в Maven: перед сборкой её AAR кладётся в dep-gigaam/libs.
