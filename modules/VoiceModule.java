@@ -309,8 +309,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (engine == null) { connect(); return; }
         prefs.edit().remove("session:" + selectedAgent()).apply();
         currentReply.setLength(0);
-        append("\n— Новый диалог —\n");
         startAgent(null);
+        append("\n— Новый диалог —\n");
     }
 
     private void resumeSession() {
