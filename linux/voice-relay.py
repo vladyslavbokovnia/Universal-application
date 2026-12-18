@@ -5,13 +5,19 @@ import os
 import signal
 import socket
 import subprocess
+import shutil
 import threading
 import time
 import sys
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("VOICE_RELAY_PORT", "8767"))
-TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "").strip()
+TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "")
+VOICE_AGENTS = (
+    "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent",
+    "omp", "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode",
+    "agy", "hermes", "pi"
+).strip()
 
 def log(message):
     print("voice-relay: " + message, flush=True)
@@ -131,13 +137,21 @@ def main():
             sock.settimeout(None)
             relay = Relay(sock)
             relay.send("HELLO", TOKEN.encode())
-            preferred_file = os.path.join(os.path.expanduser("~"), ".config", "omalauncher", "agent")
+            home = os.path.expanduser("~")
+            preferred_file = os.path.join(home, ".config", "omalauncher", "agent")
             try:
                 preferred_agent = open(preferred_file, "r", encoding="utf-8").read().strip()
-                if preferred_agent:
-                    relay.send("A", preferred_agent.encode("utf-8"))
             except OSError:
-                pass
+                preferred_agent = ""
+            shims = os.path.join(home, ".local", "share", "mise", "shims")
+            candidates = ([preferred_agent] if preferred_agent in VOICE_AGENTS else []) + [
+                name for name in VOICE_AGENTS if name != preferred_agent
+            ]
+            for candidate in candidates:
+                shim = os.path.join(shims, candidate)
+                if os.path.lexists(shim) or shutil.which(candidate):
+                    relay.send("A", candidate.encode("utf-8"))
+                    break
             log("connected")
             relay.serve()
             log("connection lost")
