@@ -99,7 +99,7 @@ class VoiceEngine {
         }
     }
 
-    fun cancel() { main.post { link?.cancel() } }
+    fun cancel() { main.post { pendingPrompts.clear(); link?.cancel() } }
 
     fun answer(id: String, allow: Boolean, always: Boolean, instead: String?) {
         main.post {
