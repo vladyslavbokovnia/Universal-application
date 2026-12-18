@@ -1,16 +1,12 @@
-Отправлено: 2026-12-18 07:07:24 UTC
+Отправлено: 2026-12-18 07:16:50 UTC
 Universal host 1.3 · Android 11 · alps HiBreak
 
 ######## Аудиоплеер v29 ########
 журнал пуст
 
-######## GitHub v3 ########
-Вход: выполнен (токен есть)
-Скрипт браузера: установлен
-
 ######## Joysticks v3 ########
 Joysticks v3
-Linux: сервер слушает 127.0.0.1:8765, клиентов 0, отправлено 0
+Linux: сервер не запущен , клиентов 0, отправлено 0
 Shizuku: читаю события пульта
 Захват пульта: включён, жду пульт: нет устройств с назначенными кнопками
   помощник: S END /dev/input/event6 java.io.IOException: read failed: ENODEV (No such device)
@@ -28,10 +24,6 @@ Shizuku: читаю события пульта
 == устройства ==
 
 ######## Linux v9 ########
-PRoot: есть
-Debian: установлен
-Сеанс терминала: не запущен
-USB-мост: слушает, ещё не пробовали
 --- последний вывод кнопки ---
 код 0
 W: Failed to fetch http://deb.debian.org/debian/dists/trixie-updates/InRelease  Temporary failure resolving 'deb.debian.org'
