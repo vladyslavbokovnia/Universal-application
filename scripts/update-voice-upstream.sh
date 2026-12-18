@@ -35,6 +35,46 @@ if old in s:
 elif new not in s:
     raise SystemExit("ModelFiles storage path changed upstream; review required")
 p.write_text(s)
+
+# The dependency APK is loaded with DexClassLoader, not installed as a separate Android package.
+# Keep upstream Voice sources independent of the host app's generated R resources.
+speech = Path("dep-voice/src/main/kotlin/dev/omalauncher/voice/Speech.kt")
+s = speech.read_text()
+replacements = {
+    "import androidx.annotation.StringRes\\n": "",
+    "context.getString(R.string.prompt_speech_no_recognizer)": '"На устройстве нет доступного распознавания речи."',
+    "context.getString(R.string.prompt_speech_refused)": '"Речь не распознана."',
+    "fail(code, R.string.prompt_speech_failed)": 'fail(code, "Не удалось распознать речь")',
+    "fail(code, R.string.prompt_speech_not_downloaded)": 'fail(code, "Языковой пакет распознавания не загружен")',
+    "fail(code, R.string.prompt_speech_language)": 'fail(code, "Этот язык не поддерживается распознаванием речи")',
+    "fail(code, R.string.prompt_speech_mic_permission)": 'fail(code, "Нет разрешения на микрофон")',
+    "fail(code, R.string.prompt_speech_network)": 'fail(code, "Ошибка сети распознавания речи")',
+    "@StringRes message: Int,": "message: String,",
+    "context.getString(message, code)": '"$message (код $code)"',
+}
+for old, new in replacements.items():
+    if old not in s:
+        raise SystemExit("Speech resource adapter no longer matches upstream: " + old)
+    s = s.replace(old, new)
+if "R.string.prompt_speech_" in s:
+    raise SystemExit("Unadapted Speech R.string reference remains")
+speech.write_text(s)
+
+models = Path("dep-voice/src/main/kotlin/dev/omalauncher/voice/ModelFiles.kt")
+s = models.read_text()
+model_replacements = {
+    "context.getString(R.string.voice_parakeet_space, size(context, missing))":
+        '"Недостаточно свободного места для модели Parakeet: ${size(context, missing)}"',
+    "context.getString(R.string.voice_parakeet_damaged)":
+        '"Файлы модели Parakeet повреждены или неполные."',
+}
+for old, new in model_replacements.items():
+    if old not in s:
+        raise SystemExit("ModelFiles resource adapter no longer matches upstream: " + old)
+    s = s.replace(old, new)
+if "R.string.voice_parakeet_" in s:
+    raise SystemExit("Unadapted ModelFiles R.string reference remains")
+models.write_text(s)
 PY
 
 curl -fsSL --retry 3 "$RAW/app/src/main/res/values/strings_files.xml" -o /tmp/voice-strings-files.xml
