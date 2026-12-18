@@ -3,7 +3,6 @@ package im.manus.universalhost
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -13,16 +12,27 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 
-/** Keeps the voice process alive and the CPU awake while listening or speaking with the display off. */
+/** Keeps Voice alive and the CPU awake while listening or speaking with the display off. */
 class VoiceForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "voice_background"
         private const val NOTIFICATION_ID = 4176
         private const val ACTION_ACTIVE = "im.manus.universalhost.voice.ACTIVE"
         private const val ACTION_IDLE = "im.manus.universalhost.voice.IDLE"
+        @Volatile private var instance: VoiceForegroundService? = null
 
-        @JvmStatic fun active(context: Context) = dispatch(context, ACTION_ACTIVE)
-        @JvmStatic fun idle(context: Context) = dispatch(context, ACTION_IDLE)
+        @JvmStatic fun active(context: Context) {
+            val current = instance
+            if (current != null) current.handler.post { current.activate() }
+            else dispatch(context, ACTION_ACTIVE)
+        }
+
+        @JvmStatic fun idle(context: Context) {
+            val current = instance
+            if (current != null) current.handler.post { current.scheduleRelease() }
+            else dispatch(context, ACTION_IDLE)
+        }
+
         @JvmStatic fun stop(context: Context) {
             context.stopService(Intent(context, VoiceForegroundService::class.java))
         }
@@ -35,10 +45,12 @@ class VoiceForegroundService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
+    private var foreground = false
     private val releaseLater = Runnable { releaseWakeLock() }
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
@@ -48,16 +60,13 @@ class VoiceForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, notification())
+        if (!foreground) {
+            startForeground(NOTIFICATION_ID, notification())
+            foreground = true
+        }
         when (intent?.action) {
-            ACTION_ACTIVE -> {
-                handler.removeCallbacks(releaseLater)
-                acquireWakeLock()
-            }
-            ACTION_IDLE -> {
-                handler.removeCallbacks(releaseLater)
-                handler.postDelayed(releaseLater, 60_000L)
-            }
+            ACTION_ACTIVE -> activate()
+            ACTION_IDLE -> scheduleRelease()
         }
         return START_NOT_STICKY
     }
@@ -74,7 +83,8 @@ class VoiceForegroundService : Service() {
             .build()
     }
 
-    private fun acquireWakeLock() {
+    private fun activate() {
+        handler.removeCallbacks(releaseLater)
         val current = wakeLock
         if (current != null && current.isHeld) {
             current.acquire(30 * 60 * 1000L)
@@ -87,6 +97,11 @@ class VoiceForegroundService : Service() {
         }
     }
 
+    private fun scheduleRelease() {
+        handler.removeCallbacks(releaseLater)
+        handler.postDelayed(releaseLater, 60_000L)
+    }
+
     private fun releaseWakeLock() {
         val current = wakeLock ?: return
         try { if (current.isHeld) current.release() } catch (_: Throwable) {}
@@ -96,6 +111,7 @@ class VoiceForegroundService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(releaseLater)
         releaseWakeLock()
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
