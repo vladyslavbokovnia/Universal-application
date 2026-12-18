@@ -55,8 +55,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private static final String PREFS = "module_Voice";
     private static final int PORT = 8767;
     private static final String[] AGENTS = {
-        "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent", "omp",
-        "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode", "agy", "hermes", "pi"
+        "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent", "omp", "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode", "agy", "hermes", "pi"
     };
 
     private Context service;
