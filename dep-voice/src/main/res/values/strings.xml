@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_parakeet_space">not enough space: %1$s more is needed</string>
+    <string name="voice_parakeet_damaged">the download was damaged; try again</string>
+    <string name="prompt_speech_no_recognizer">no speech recognizer on this phone</string>
+    <string name="prompt_speech_refused">the phone\'s speech recognizer doesn\'t let other apps use it</string>
+    <string name="prompt_speech_failed">speech recognition failed (%1$d)</string>
+    <string name="prompt_speech_language">speech isn\'t available in this language</string>
+    <string name="prompt_speech_not_downloaded">speech for this language isn\'t downloaded on this phone</string>
+    <string name="prompt_speech_mic_permission">microphone permission needed</string>
+    <string name="prompt_speech_network">speech recognition needs a network connection</string>
+</resources>

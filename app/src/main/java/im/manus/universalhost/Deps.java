@@ -39,10 +39,11 @@ public final class Deps {
     public static final String UHM = "uhm";
     public static final String STEADY = "steady";
     public static final String GIGAAM = "gigaam";
+    public static final String VOICE = "voice";
 
     /** Зависимости с нативными библиотеками: уже загруженный код нельзя выгрузить до перезапуска приложения. */
     private static boolean isNative(String name) {
-        return UHM.equals(name) || GIGAAM.equals(name);
+        return UHM.equals(name) || GIGAAM.equals(name) || VOICE.equals(name);
     }
 
     private static final String API =
@@ -86,6 +87,7 @@ public final class Deps {
     public static File dataDir(Context c, String name) {
         if (UHM.equals(name)) return new File(c.getFilesDir(), "uhm");
         if (GIGAAM.equals(name)) return new File(c.getFilesDir(), "gigaam");
+        if (VOICE.equals(name)) return new File(c.getNoBackupFilesDir(), "voice");
         return null;
     }
 
