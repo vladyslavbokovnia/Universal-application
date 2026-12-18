@@ -1,4 +1,4 @@
-Отправлено: 2026-12-18 04:50:08 UTC
+Отправлено: 2026-12-18 04:59:36 UTC
 Universal host 1.3 · Android 11 · alps HiBreak
 
 ######## Аудиоплеер v29 ########
@@ -13,8 +13,8 @@ Joysticks v3
 Linux: сервер слушает 127.0.0.1:8765, клиентов 0, отправлено 0
 Shizuku: читаю события пульта
 Захват пульта: включён, забрал устройств: 2
-  помощник: S OK /dev/input/event5
   помощник: S OK /dev/input/event6
+  помощник: S OK /dev/input/event5
   помощник: запуск: [/dev/input/event5, /dev/input/event6]
 исключены: [/dev/input/event3, /dev/input/event2, /dev/input/event1, /dev/input/event0, /dev/input/event4]
 геймпады: []
@@ -148,8 +148,22 @@ GPT & Partition:
   --parttype PARTTYPE   Partition type (user/boot1/rpmb/lu0 etc.)
   --skip SKIP           Skip partitions (comma separated names)
 
-######## Voice v2 ########
-Voice v2
+######## Voice v3 ########
+Voice v3
+ПОСЛЕДНИЙ СБОЙ ПРИЛОЖЕНИЯ (2026-12-17 18:58:50):
+поток main: java.lang.NoSuchMethodError: No static method limitedParallelism$default(Lkotlinx/coroutines/CoroutineDispatcher;ILjava/lang/String;ILjava/lang/Object;)Lkotlinx/coroutines/CoroutineDispatcher; in class Lkotlinx/coroutines/CoroutineDispatcher; or its super classes (declaration of 'kotlinx.coroutines.CoroutineDispatcher' appears in /data/app/~~gevncnsd1M8hcSSdDDbNfw==/im.manus.universalhost-9xxJyjOOLqzXbOewbjcFkQ==/base.apk)
+    at dev.omalauncher.voice.Speaker.<init>(Speaker.kt:31)
+    at im.manus.deps.voice.VoiceEngine.ensureAudio(VoiceEngine.kt:301)
+    at im.manus.deps.voice.VoiceEngine.useVoice$lambda$25(VoiceEngine.kt:232)
+    at im.manus.deps.voice.VoiceEngine.$r8$lambda$fvSCKMpGpwGXPH2OsqE-WwkwML4(Unknown Source:0)
+    at im.manus.deps.voice.VoiceEngine$$ExternalSyntheticLambda32.run(D8$$SyntheticClass:0)
+    at android.os.Handler.handleCallback(Handler.java:938)
+    at android.os.Handler.dispatchMessage(Handler.java:99)
+    at android.os.Looper.loop(Looper.java:223)
+    at android.app.ActivityThread.main(ActivityThread.java:7737)
+    at java.lang.reflect.Method.invoke(Native Method)
+    at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:612)
+    at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:997)
 Этап: модуль загружен, подключение не запускалось
 Статус на экране: (пусто)
 Последняя ошибка: нет
