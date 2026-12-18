@@ -144,7 +144,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
                 String chosen = AGENTS[position];
                 if (!chosen.equals(currentAgent)) {
                     currentAgent = chosen;
-                    prefs.edit().putString("agent", currentAgent).putInt("agentIndex", position).apply();
+                    prefs.edit().putString("agent", currentAgent).putInt("agentIndex", position).putBoolean("agentUserSelected", true).apply();
                     if (activeAgent != null && !activeAgent.equals(currentAgent)) activeAgent = null;
                     if (transcript != null) transcript.setText(prefs.getString("transcript:" + currentAgent, "Диалог появится здесь."));
                 }
@@ -450,7 +450,20 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         JSONObject o;
         try { o = new JSONObject(raw); } catch (Throwable ignored) { return; }
         String type = o.optString("t");
-        if ("relay".equals(type)) {
+        if ("default_agent".equals(type)) {
+            String preferred = o.optString("name");
+            if (!prefs.getBoolean("agentUserSelected", false)) {
+                int index = Arrays.asList(AGENTS).indexOf(preferred);
+                if (index >= 0 && !preferred.equals(currentAgent)) {
+                    currentAgent = preferred;
+                    if (activeAgent != null && !activeAgent.equals(preferred)) activeAgent = null;
+                    prefs.edit().putString("agent", preferred).putInt("agentIndex", index).apply();
+                    if (agentPicker != null) agentPicker.setSelection(index);
+                    if (engine != null && activeAgent == null) startAgent(prefs.getString("session:" + preferred, null));
+                    setStatus("Выбран агент из omalauncher: " + preferred);
+                }
+            }
+        } else if ("relay".equals(type)) {
             setStatus("Linux relay: " + o.optString("state"));
         } else if ("session".equals(type)) {
             prefs.edit().putString("session:" + (activeAgent == null ? currentAgent : activeAgent), o.optString("id")).apply();
@@ -678,7 +691,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
 
     @Override public void onSettingChanged(String key) {
         if (prefs == null) return;
-        if ("agentIndex".equals(key)) { currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))]; prefs.edit().putString("agent", currentAgent).apply(); }
+        if ("agentIndex".equals(key)) { currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))]; prefs.edit().putString("agent", currentAgent).putBoolean("agentUserSelected", true).apply(); }
         if ("copyRelay".equals(key)) copyRelayCommand();
         if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Parakeet.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadParakeet", new Class<?>[0]); });
         if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Supertonic.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadSupertonic", new Class<?>[0]); });
