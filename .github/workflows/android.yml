@@ -56,6 +56,13 @@ jobs:
         curl -fL --retry 3 -o dep-gigaam/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.39/sherpa-onnx-static-link-onnxruntime-1.12.39.aar"
         ls -l dep-gigaam/libs
     # Одна сборка делает сразу всё: app-debug.apk и контейнеры зависимостей dep-newpipe-debug.apk, dep-uhm-debug.apk, dep-steady-debug.apk, dep-gigaam-debug.apk.
+    - name: Download sherpa-onnx 2.0.3 AAR for dep-voice
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p dep-voice/libs
+        curl -fL --retry 3 -o dep-voice/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"
+        echo "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4  dep-voice/libs/sherpa-onnx.aar" | sha256sum -c -
     - name: Build APK and dependency containers
       shell: bash
       run: |
@@ -66,7 +73,7 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
-        for d in newpipe uhm steady gigaam; do
+        for d in newpipe uhm steady gigaam voice; do
           f="dep-$d/build/outputs/apk/debug/dep-$d-debug.apk"
           test -f "$f"
           ls -l "$f"
@@ -152,6 +159,7 @@ jobs:
           dep-uhm/build/outputs/apk/debug/dep-uhm-debug.apk
           dep-steady/build/outputs/apk/debug/dep-steady-debug.apk
           dep-gigaam/build/outputs/apk/debug/dep-gigaam-debug.apk
+          dep-voice/build/outputs/apk/debug/dep-voice-debug.apk
         if-no-files-found: error
     # Страница релиза «Latest build»: APK, архив modules.zip, каждый модуль отдельным файлом .dex
     # и зависимости dep-newpipe.apk, dep-uhm.apk, dep-steady.apk, dep-gigaam.apk (приложение само скачивает их в files/deps), скачивается без входа в GitHub.
@@ -169,11 +177,12 @@ jobs:
         # сумма остаётся прежней (иначе приложение считает зависимость устаревшей после каждой сборки).
         # deps_hash.txt в релизе: строка «имя хэш-исходников» на каждую зависимость.
         SHERPA="$(grep -o 'sherpa-onnx/releases/download/[^/]*' .github/workflows/android.yml | head -n 1 || true)"
+        VOICE_SHERPA="sherpa-onnx-static-link-onnxruntime-2.0.3.aar:7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
         mkdir -p prev_deps
         gh release download latest --pattern deps_hash.txt --dir prev_deps --clobber 2>/dev/null || true
         : > release_files/deps_hash.txt
         for d in newpipe uhm steady gigaam; do
-          cur="$( { git ls-files -z "dep-$d" dep-api build.gradle settings.gradle gradle.properties ci/debug.keystore.b64 | xargs -0 sha256sum; echo "$SHERPA"; } | sha256sum | cut -d' ' -f1)"
+          cur="$( { git ls-files -z "dep-$d" dep-api build.gradle settings.gradle gradle.properties ci/debug.keystore.b64 | xargs -0 sha256sum; echo "$SHERPA $VOICE_SHERPA"; } | sha256sum | cut -d' ' -f1)"
           old="$(grep "^$d " prev_deps/deps_hash.txt 2>/dev/null | cut -d' ' -f2 || true)"
           if [ -n "$old" ] && [ "$old" = "$cur" ] && gh release download latest --pattern "dep-$d.apk" --dir prev_deps --clobber 2>/dev/null && [ -s "prev_deps/dep-$d.apk" ]; then
             echo "dep-$d: исходники не менялись, берём файл из прошлого релиза"
@@ -188,6 +197,6 @@ jobs:
         cp output_modules/*.dex release_files/
         (cd output_modules && zip -q -j ../release_files/modules.zip *.dex)
         short="$(git rev-parse --short HEAD)"
-        notes="Сборка из main, коммит ${short}: $(git log -1 --pretty=%s)"$'\n\n'"app-debug.apk — приложение. modules.zip — все модули одним архивом. Отдельные файлы *.dex — по одному модулю на файл (положить в Загрузки/UniversalPlugins). dep-newpipe.apk, dep-uhm.apk, dep-steady.apk, dep-gigaam.apk — зависимости (NewPipeExtractor, Uhm, Steady, GigaAM): приложение скачивает их само, устанавливать не нужно. host_hash.txt — хэш исходников приложения: по нему приложение узнаёт, нужен ли новый APK."
+        notes="Сборка из main, коммит ${short}: $(git log -1 --pretty=%s)"$'\n\n'"app-debug.apk — приложение. modules.zip — все модули одним архивом. Отдельные файлы *.dex — по одному модулю на файл (положить в Загрузки/UniversalPlugins). dep-newpipe.apk, dep-uhm.apk, dep-steady.apk, dep-gigaam.apk, dep-voice.apk — зависимости (NewPipeExtractor, Uhm, Steady, GigaAM, Voice): приложение скачивает их само, устанавливать не нужно. host_hash.txt — хэш исходников приложения: по нему приложение узнаёт, нужен ли новый APK."
         gh release delete latest --cleanup-tag --yes 2>/dev/null || true
         gh release create latest release_files/* --target "$GITHUB_SHA" --title "Latest build (${short})" --notes "$notes" --latest
