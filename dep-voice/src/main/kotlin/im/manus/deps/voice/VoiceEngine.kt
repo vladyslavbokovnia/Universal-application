@@ -1,6 +1,9 @@
 package im.manus.deps.voice
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -14,6 +17,7 @@ import dev.omalauncher.voice.VOICE_LINKS
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.InetAddress
@@ -22,6 +26,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.Locale
 import java.util.function.Consumer
+import java.util.concurrent.Executors
 
 /**
  * Voice runtime adapted from omalauncher v1.22.0.
@@ -30,6 +35,7 @@ import java.util.function.Consumer
  */
 class VoiceEngine {
     private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "voice-attachments").apply { isDaemon = true } }
     @Volatile private var listener: Consumer<String>? = null
     @Volatile private var token = ""
     @Volatile private var relay: Relay? = null
@@ -49,6 +55,12 @@ class VoiceEngine {
     private val speechBuffer = StringBuilder()
     private val pendingPrompts = java.util.ArrayDeque<String>()
     private var agentReady = false
+    private sealed interface PendingAttachment {
+        data class Picture(val name: String, val guestPath: String, val bytes: ByteArray) : PendingAttachment
+        data class Pasted(val text: String) : PendingAttachment
+    }
+    private val pendingAttachments = mutableListOf<PendingAttachment>()
+    private var attaching = 0
 
     private class Relay(private val socket: Socket) {
         private val out: OutputStream = socket.getOutputStream()
@@ -91,11 +103,12 @@ class VoiceEngine {
 
     fun prompt(text: String) {
         main.post {
+            if (text.isBlank() && pendingAttachments.isEmpty() && attaching == 0) return@post
             val current = link
-            if (current == null || !agentReady) {
+            if (current == null || !agentReady || attaching > 0) {
                 pendingPrompts.addLast(text)
                 emit(obj("waiting").put("agent", agent ?: ""))
-            } else current.prompt(text)
+            } else sendPrompt(text)
         }
     }
 
@@ -111,6 +124,73 @@ class VoiceEngine {
 
     fun answerQuestion(id: String, answer: String?) {
         main.post { link?.answerQuestion(id, answer) }
+    }
+
+    fun attachmentCount(): Int = pendingAttachments.size + attaching
+
+    fun attachText(text: String) {
+        main.post {
+            val clean = text.trim()
+            if (clean.isNotEmpty()) {
+                pendingAttachments.add(PendingAttachment.Pasted(clean))
+                emit(obj("attachment").put("kind", "text"))
+            }
+        }
+    }
+
+    fun attachImage(uri: Uri) {
+        main.post {
+            attaching++
+            emit(obj("attachment_pending"))
+        }
+        io.execute {
+            try {
+                val bytes = compressImage(uri)
+                val name = "picture-${System.nanoTime()}.jpg"
+                val guestPath = "/root/.cache/omalauncher/voice-images/$name"
+                main.post {
+                    pendingAttachments.add(PendingAttachment.Picture(name, guestPath, bytes))
+                    attaching = (attaching - 1).coerceAtLeast(0)
+                    emit(obj("attachment").put("kind", "picture"))
+                    flushPendingPrompts()
+                }
+            } catch (error: Throwable) {
+                main.post {
+                    attaching = (attaching - 1).coerceAtLeast(0)
+                    emit(obj("attachment_error").put("message", error.message ?: error.toString()))
+                    flushPendingPrompts()
+                }
+            }
+        }
+    }
+
+    private fun compressImage(uri: Uri): ByteArray {
+        val app = context ?: throw IllegalStateException("Voice ещё не инициализирован")
+        val resolver = app.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: throw IllegalArgumentException("Не удалось открыть изображение")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Неподдерживаемый формат изображения")
+        var sample = 1
+        while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IllegalArgumentException("Не удалось прочитать изображение")
+        try {
+            var quality = 85
+            while (true) {
+                val output = ByteArrayOutputStream()
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+                    throw IllegalStateException("Не удалось сжать изображение")
+                }
+                val data = output.toByteArray()
+                if (data.size <= 2 * 1024 * 1024) return data
+                if (quality <= 50) throw IllegalArgumentException("Изображение слишком большое после сжатия")
+                quality -= 10
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     /** Starts upstream Speech. The caller must request RECORD_AUDIO first. */
@@ -192,6 +272,7 @@ class VoiceEngine {
         }
         relay?.close()
         relay = null
+        io.shutdownNow()
         main.post {
             stopLink()
             speech?.cancel()
@@ -200,6 +281,8 @@ class VoiceEngine {
             speaker = null
             agent = null
             resume = null
+            pendingAttachments.clear()
+            attaching = 0
             listener = null
         }
     }
@@ -295,14 +378,39 @@ class VoiceEngine {
         emit(obj("exit").put("code", code))
     }
 
+    private fun flushPendingPrompts() {
+        if (!agentReady || link == null || attaching > 0) return
+        while (pendingPrompts.isNotEmpty()) sendPrompt(pendingPrompts.removeFirst())
+    }
+
+    private fun sendPrompt(text: String) {
+        val current = link ?: return
+        val parts = pendingAttachments.toList()
+        pendingAttachments.clear()
+        val lines = ArrayList<String>()
+        for (part in parts) {
+            when (part) {
+                is PendingAttachment.Picture -> {
+                    val encoded = Base64.encodeToString(part.bytes, Base64.NO_WRAP)
+                    relay?.send("FILE ${part.name} $encoded")
+                    lines.add("[The user attached a picture: ${part.guestPath} — look at it.]")
+                }
+                is PendingAttachment.Pasted -> {
+                    val longest = Regex("`+").findAll(part.text).maxOfOrNull { it.value.length } ?: 0
+                    val fence = "`".repeat(maxOf(3, longest + 1))
+                    lines.add("[The user pasted this:]\n$fence\n${part.text}\n$fence")
+                }
+            }
+        }
+        if (text.isNotBlank()) lines.add(text)
+        current.prompt(lines.joinToString("\n\n"))
+    }
+
     private fun handleEvent(event: LinkEvent) {
         if (event == LinkEvent.ResumeFailed) resume = null
         if (event == LinkEvent.Ready) {
             agentReady = true
-            while (pendingPrompts.isNotEmpty()) {
-                val queued = pendingPrompts.removeFirst()
-                link?.prompt(queued)
-            }
+            flushPendingPrompts()
         }
         when (event) {
             is LinkEvent.Text -> {
