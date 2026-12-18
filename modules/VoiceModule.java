@@ -103,6 +103,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
 
     @Override public View createMainView(Context context) {
         activity = (Activity) context;
+        if (main == null) main = new Handler(Looper.getMainLooper());
+        if (service == null) service = context.getApplicationContext();
         if (prefs == null) prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         currentAgent = prefs.getString("agent", "kiro-cli");
         float d = context.getResources().getDisplayMetrics().density;
