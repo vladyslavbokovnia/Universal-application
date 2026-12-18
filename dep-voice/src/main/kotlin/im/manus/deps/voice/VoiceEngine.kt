@@ -168,8 +168,9 @@ class VoiceEngine {
         val app = context ?: throw IllegalStateException("Voice ещё не инициализирован")
         val resolver = app.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val boundsStream = resolver.openInputStream(uri)
             ?: throw IllegalArgumentException("Не удалось открыть изображение")
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Неподдерживаемый формат изображения")
         var sample = 1
         while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
