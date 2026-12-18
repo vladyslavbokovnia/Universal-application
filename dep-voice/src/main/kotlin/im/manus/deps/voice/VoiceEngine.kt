@@ -32,12 +32,12 @@ import java.util.concurrent.Executors
  * Voice runtime adapted from omalauncher v1.22.0.
  * AgentLink and speech engines are upstream sources; process transport is replaced by voice-relay.py.
  * All AgentLink and Android audio calls are confined to the main thread, as required by the upstream API.
+ * Authentication is removed: the server listens on 127.0.0.1 only and the relay sends no HELLO line.
  */
 class VoiceEngine {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "voice-attachments").apply { isDaemon = true } }
     @Volatile private var listener: Consumer<String>? = null
-    @Volatile private var token = ""
     @Volatile private var relay: Relay? = null
     @Volatile private var context: Context? = null
     @Volatile private var link: AgentLink? = null
@@ -76,9 +76,8 @@ class VoiceEngine {
     }
 
     @Synchronized
-    fun open(app: Context, listenPort: Int, authToken: String, events: Consumer<String>) {
+    fun open(app: Context, listenPort: Int, events: Consumer<String>) {
         context = app.applicationContext
-        token = authToken
         listener = events
         if (server != null && port == listenPort && server?.isClosed == false) return
         try { server?.close() } catch (_: Throwable) {}
@@ -88,6 +87,11 @@ class VoiceEngine {
         server = s
         port = listenPort
         Thread({ acceptLoop(s) }, "voice-accept").apply { isDaemon = true }.start()
+    }
+
+    /** Старая сигнатура с токеном: оставлена, чтобы прежний хост не падал; токен игнорируется. */
+    fun open(app: Context, listenPort: Int, @Suppress("UNUSED_PARAMETER") authToken: String, events: Consumer<String>) {
+        open(app, listenPort, events)
     }
 
     fun agents(): String = VOICE_LINKS.keys.joinToString(",")
@@ -317,7 +321,7 @@ class VoiceEngine {
         val connection = Relay(client)
         try {
             val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
-            if (reader.readLine() != "HELLO $token") return
+            // Без токена: relay считается подключённым сразу после соединения.
             relay?.close()
             relay = connection
             main.post {
@@ -337,6 +341,7 @@ class VoiceEngine {
                         val code = line.substring(2).trim()
                         main.post { onExit(code) }
                     }
+                    // Строки "HELLO ..." от старого relay игнорируются.
                 }
             }
         } catch (_: Throwable) {
