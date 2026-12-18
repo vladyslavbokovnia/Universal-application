@@ -304,7 +304,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private void attachPhoto() {
         if (activity == null) return;
         loadEngineForSettings(() -> {
-            if (activity != null) activity.startActivity(new Intent(activity, VoiceAttachmentActivity.class));
+            if (activity != null) {
+                VoiceAttachmentActivity.setEngine(engine);
+                activity.startActivity(new Intent(activity, VoiceAttachmentActivity.class));
+            }
         });
     }
 
