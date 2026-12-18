@@ -58,7 +58,7 @@ jobs:
           for attempt in $(seq 1 90); do
             run_info="$(gh run list --workflow android.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId,status,conclusion --jq 'if length == 0 then empty else .[0] | [.databaseId, .status, (.conclusion // "")] | @tsv end')"
             if [ -n "$run_info" ]; then
-              IFS=$'\\t' read -r run_id status conclusion <<< "$run_info"
+              read -r run_id status conclusion <<< "$run_info"
               if [ "$status" = "completed" ]; then
                 break
               fi
