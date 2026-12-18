@@ -114,6 +114,14 @@ class Relay:
                     log("saved image attachment: " + name)
                 except Exception as error:
                     self.send("E", ("bad FILE: " + str(error)).encode())
+            elif line.startswith(b"P "):
+                name = line[2:].decode("utf-8", "replace").strip()
+                if name in VOICE_AGENTS:
+                    preferred_file = os.path.join(os.path.expanduser("~"), ".config", "omalauncher", "agent")
+                    os.makedirs(os.path.dirname(preferred_file), exist_ok=True)
+                    with open(preferred_file, "w", encoding="utf-8") as handle:
+                        handle.write(name)
+                    self.send("A", name.encode("utf-8"))
             elif line.startswith(b"I "):
                 proc = self.proc
                 if proc and proc.stdin:
