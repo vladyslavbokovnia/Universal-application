@@ -2,6 +2,7 @@ package im.manus.plugins;
 
 import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
+import android.view.accessibility.AccessibilityEvent;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
@@ -79,6 +80,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         currentAgent = prefs.getString("agent", "kiro-cli");
     }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) { }
 
     @Override public void stop() {
         Object e = engine;
@@ -337,6 +340,13 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             prefs.edit().putString("session:" + currentAgent, o.optString("id")).apply();
         } else if ("ready".equals(type)) {
             setStatus("Готово. Можно говорить или печатать.");
+        } else if ("thinking".equals(type)) {
+            setStatus("Агент обдумывает ответ…");
+        } else if ("working".equals(type)) {
+            setStatus("Агент выполняет действие…");
+        } else if ("resume_failed".equals(type)) {
+            prefs.edit().remove("session:" + currentAgent).apply();
+            setStatus("Не удалось продолжить старую сессию. Создайте новый диалог.");
         } else if ("waiting".equals(type)) {
             setStatus("Жду Linux relay для " + o.optString("agent"));
         } else if ("dictation".equals(type)) {
