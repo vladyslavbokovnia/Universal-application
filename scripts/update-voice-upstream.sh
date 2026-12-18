@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Refresh the voice engine sources from an upstream omalauncher release.
+# The UI/relay adapter remains local; protocol, ASR and TTS implementations are upstream.
+set -euo pipefail
+
+TAG="${1:?usage: scripts/update-voice-upstream.sh vX.Y.Z}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+API="https://api.github.com/repos/SimonSchubert/omalauncher"
+SHA="$(curl -fsSL "$API/commits/$TAG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')"
+RAW="https://raw.githubusercontent.com/SimonSchubert/omalauncher/$SHA"
+
+while IFS='|' read -r src dst; do
+  mkdir -p "$(dirname "$dst")"
+  curl -fsSL --retry 3 "$RAW/$src" -o "$dst"
+done <<'FILES'
+app/src/main/kotlin/dev/omalauncher/voice/AgentLink.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/AgentLink.kt
+app/src/main/kotlin/dev/omalauncher/voice/Speech.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/Speech.kt
+app/src/main/kotlin/dev/omalauncher/voice/Speaker.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/Speaker.kt
+app/src/main/kotlin/dev/omalauncher/voice/Parakeet.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/Parakeet.kt
+app/src/main/kotlin/dev/omalauncher/voice/SherpaVoice.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/SherpaVoice.kt
+app/src/main/kotlin/dev/omalauncher/voice/ModelFiles.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/ModelFiles.kt
+app/src/main/kotlin/dev/omalauncher/voice/ParakeetModel.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/ParakeetModel.kt
+app/src/main/kotlin/dev/omalauncher/voice/SupertonicModel.kt|dep-voice/src/main/kotlin/dev/omalauncher/voice/SupertonicModel.kt
+FILES
+
+python3 - <<'PY'
+from pathlib import Path
+p = Path("dep-voice/src/main/kotlin/dev/omalauncher/voice/ModelFiles.kt")
+s = p.read_text()
+old = "File(context.noBackupFilesDir, folder)"
+new = 'File(context.noBackupFilesDir, "voice/$folder")'
+if old in s:
+    s = s.replace(old, new)
+elif new not in s:
+    raise SystemExit("ModelFiles storage path changed upstream; review required")
+p.write_text(s)
+PY
+
+curl -fsSL --retry 3 "$RAW/app/src/main/res/values/strings_files.xml" -o /tmp/voice-strings-files.xml
+curl -fsSL --retry 3 "$RAW/app/src/main/res/values/strings_voice.xml" -o /tmp/voice-strings-voice.xml
+python3 - <<'PY'
+import xml.etree.ElementTree as ET
+from pathlib import Path
+wanted = {
+    "prompt_speech_no_recognizer", "prompt_speech_refused", "prompt_speech_failed",
+    "prompt_speech_not_downloaded", "prompt_speech_language", "prompt_speech_mic_permission",
+    "prompt_speech_network", "voice_parakeet_space", "voice_parakeet_damaged",
+}
+found = {}
+for name in ("/tmp/voice-strings-files.xml", "/tmp/voice-strings-voice.xml"):
+    root = ET.parse(name).getroot()
+    for item in root.findall("string"):
+        if item.attrib.get("name") in wanted:
+            found[item.attrib["name"]] = item
+missing = wanted - found.keys()
+if missing:
+    raise SystemExit("Missing upstream Voice strings: " + ", ".join(sorted(missing)))
+root = ET.Element("resources")
+for key in sorted(wanted):
+    root.append(found[key])
+ET.indent(root, space="    ")
+Path("dep-voice/src/main/res/values/strings.xml").write_text(
+    '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+)
+PY
+
+SHERPA_TAG="$(curl -fsSL "$RAW/scripts/fetch-sherpa.sh" | sed -n 's/^SHERPA_TAG=//p' | head -n1)"
+[ -n "$SHERPA_TAG" ] || { echo "Could not read SHERPA_TAG from upstream" >&2; exit 1; }
+SHERPA_VERSION="${SHERPA_TAG#v}"
+ASSET="sherpa-onnx-static-link-onnxruntime-${SHERPA_VERSION}.aar"
+DIGEST="$(curl -fsSL "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/$SHERPA_TAG" | python3 -c 'import json,sys; j=json.load(sys.stdin); print(next((a.get("digest","") for a in j.get("assets",[]) if a.get("name")==sys.argv[1]), ""))' "$ASSET")"
+case "$DIGEST" in sha256:*) DIGEST="${DIGEST#sha256:}";; *) echo "No SHA-256 digest for $ASSET" >&2; exit 1;; esac
+
+printf '%s %s\n' "$TAG" "$SHA" > dep-voice/UPSTREAM_VERSION
+printf '%s\n' "$SHERPA_VERSION" > dep-voice/SHERPA_VERSION
+printf '%s\n' "$DIGEST" > dep-voice/SHERPA_SHA256
+echo "Voice sources updated to $TAG ($SHA); sherpa-onnx $SHERPA_VERSION"
