@@ -51,10 +51,12 @@ class VoiceEngine {
     private class Relay(private val socket: Socket) {
         private val out: OutputStream = socket.getOutputStream()
         fun send(line: String) {
-            synchronized(out) {
-                out.write((line + "\n").toByteArray(Charsets.UTF_8))
-                out.flush()
-            }
+            try {
+                synchronized(out) {
+                    out.write((line + "\n").toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+            } catch (_: Throwable) {}
         }
         fun close() { try { socket.close() } catch (_: Throwable) {} }
     }
@@ -248,25 +250,29 @@ class VoiceEngine {
     }
 
     private fun launchAgent() {
-        val name = agent ?: return
-        val factory = VOICE_LINKS[name]
-        if (factory == null) {
-            emit(obj("error").put("message", "неизвестный агент: $name"))
-            return
+        try {
+            val name = agent ?: return
+            val factory = VOICE_LINKS[name]
+            if (factory == null) {
+                emit(obj("error").put("message", "неизвестный агент: $name"))
+                return
+            }
+            val connection = relay
+            if (connection == null) {
+                emit(obj("waiting").put("agent", name))
+                return
+            }
+            val current = factory { line -> relay?.send("I $line") }
+            link = current
+            speechBuffer.setLength(0)
+            connection.send("EXEC " + Base64.encodeToString(current.command(resume).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            current.open(resume).forEach(::handleEvent)
+            emit(obj("started").put("agent", name))
+        } catch (error: Throwable) {
+            link = null
+            emit(obj("error").put("message", error.message ?: error.toString()))
         }
-        val connection = relay
-        if (connection == null) {
-            emit(obj("waiting").put("agent", name))
-            return
-        }
-        val current = factory { line -> relay?.send("I $line") }
-        link = current
-        speechBuffer.setLength(0)
-        connection.send("EXEC " + Base64.encodeToString(current.command(resume).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
-        current.open(resume).forEach(::handleEvent)
-        emit(obj("started").put("agent", name))
     }
-
     private fun stopLink() {
         if (link != null) try { relay?.send("KILL") } catch (_: Throwable) {}
         link = null
@@ -301,14 +307,14 @@ class VoiceEngine {
             val match = Regex("(?<=[.!?。！？])\\s+|\\n+").find(speechBuffer) ?: break
             val sentence = speechBuffer.substring(0, match.range.first).trim()
             speechBuffer.delete(0, match.range.last + 1)
-            if (sentence.isNotEmpty()) speaker?.speak(sentence)
+            if (sentence.isNotEmpty()) { ensureAudio(); speaker?.speak(sentence) }
         }
     }
 
     private fun flushSpeech() {
         val last = speechBuffer.toString().trim()
         speechBuffer.setLength(0)
-        if (last.isNotEmpty()) speaker?.speak(last)
+        if (last.isNotEmpty()) { ensureAudio(); speaker?.speak(last) }
     }
 
     private fun obj(type: String) = JSONObject().put("t", type)
