@@ -94,6 +94,7 @@ class Relay:
         self.kill()
 
 def main():
+    os.chdir(os.path.expanduser("~"))
     if not TOKEN:
         log("set VOICE_RELAY_TOKEN to the token shown by the Android module")
         sys.exit(2)
