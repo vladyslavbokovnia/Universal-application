@@ -79,7 +79,7 @@ models.write_text(s)
 # Keep the agent selector and relay's installed-agent filter aligned with upstream VOICE_LINKS.
 import re
 agentlink = Path("dep-voice/src/main/kotlin/dev/omalauncher/voice/AgentLink.kt").read_text()
-agents = re.findall(r'^\\s*"([^"]+)"\\s+to\\s+', agentlink, re.M)
+agents = re.findall(r'^\s*"([^"]+)"\s+to\s+', agentlink, re.M)
 if not agents:
     raise SystemExit("Could not extract VOICE_LINKS agent keys from upstream AgentLink.kt")
 default_agent = "kiro-cli" if "kiro-cli" in agents else agents[0]
@@ -87,8 +87,8 @@ default_index = agents.index(default_agent)
 
 module = Path("modules/VoiceModule.java")
 s = module.read_text()
-decl = "    private static final String[] AGENTS = {\\n        " + ", ".join('"' + a + '"' for a in agents) + "\\n    };"
-s, count = re.subn(r'    private static final String\\[\\] AGENTS = \\{.*?\\};', decl, s, count=1, flags=re.S)
+decl = "    private static final String[] AGENTS = {\\n        " + ", ".join('"' + a + '"' for a in agents) + "\n    };"
+s, count = re.subn(r'    private static final String\[\] AGENTS = \{.*?\};', decl, s, count=1, flags=re.S)
 if count != 1:
     raise SystemExit("Could not update VoiceModule AGENTS list")
 s = s.replace('private String currentAgent = "kiro-cli";', 'private String currentAgent = "' + default_agent + '";')
@@ -101,8 +101,8 @@ module.write_text(s)
 
 relay = Path("linux/voice-relay.py")
 s = relay.read_text()
-tuple_text = "VOICE_AGENTS = (\\n    " + ", ".join('"' + a + '"' for a in agents) + "\\n)"
-s, count = re.subn(r'VOICE_AGENTS = \\(.*?\\)', tuple_text, s, count=1, flags=re.S)
+tuple_text = "VOICE_AGENTS = (\n    " + ", ".join('"' + a + '"' for a in agents) + "\n)"
+s, count = re.subn(r'VOICE_AGENTS = \(.*?\)', tuple_text, s, count=1, flags=re.S)
 if count != 1:
     raise SystemExit("Could not update relay VOICE_AGENTS list")
 relay.write_text(s)
