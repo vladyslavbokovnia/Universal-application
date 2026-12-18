@@ -1,4 +1,4 @@
-Отправлено: 2026-12-18 04:35:39 UTC
+Отправлено: 2026-12-18 04:50:08 UTC
 Universal host 1.3 · Android 11 · alps HiBreak
 
 ######## Аудиоплеер v29 ########
@@ -12,12 +12,84 @@ Universal host 1.3 · Android 11 · alps HiBreak
 Joysticks v3
 Linux: сервер слушает 127.0.0.1:8765, клиентов 0, отправлено 0
 Shizuku: читаю события пульта
-Захват пульта: включён, жду пульт: нет устройств с назначенными кнопками
+Захват пульта: включён, забрал устройств: 2
+  помощник: S OK /dev/input/event5
+  помощник: S OK /dev/input/event6
+  помощник: запуск: [/dev/input/event5, /dev/input/event6]
 исключены: [/dev/input/event3, /dev/input/event2, /dev/input/event1, /dev/input/event0, /dev/input/event4]
 геймпады: []
 журнал:
 
 == устройства ==
+add device 1: /dev/input/event6
+  bus:      0005
+  vendor    0e05
+  product   0a00
+  version   0011
+  name:     "BLE-M3 Mouse"
+  location: ""
+  id:       "2a:07:98:03:bb:91"
+  version:  1.0.1
+  events:
+    KEY (0001): BTN_MOUSE             BTN_RIGHT             BTN_MIDDLE            BTN_SIDE             
+                BTN_EXTRA            
+    REL (0002): REL_X                 REL_Y                 REL_HWHEEL            REL_WHEEL            
+    MSC (0004): MSC_SCAN             
+  input props:
+    <none>
+
+add device 2: /dev/input/event5
+  bus:      0005
+  vendor    0e05
+  product   0a00
+  version   0011
+  name:     "BLE-M3 Consumer Control"
+  location: ""
+  id:       "2a:07:98:03:bb:91"
+  version:  1.0.1
+  events:
+    KEY (0001): KEY_ESC               KEY_ENTER             KEY_KPMINUS           KEY_KPPLUS           
+                KEY_UP                KEY_LEFT              KEY_RIGHT             KEY_DOWN             
+                KEY_INSERT            KEY_DELETE            KEY_MUTE              KEY_VOLUMEDOWN       
+                KEY_VOLUMEUP          KEY_POWER             KEY_PAUSE             KEY_SCALE            
+                KEY_STOP              KEY_PROPS             KEY_UNDO              KEY_COPY             
+                KEY_OPEN              KEY_PASTE             KEY_FIND              KEY_CUT              
+                KEY_HELP              KEY_MENU              KEY_CALC              KEY_SLEEP            
+                KEY_FILE              KEY_WWW               KEY_COFFEE            KEY_MAIL             
+                KEY_BOOKMARKS         KEY_BACK              KEY_FORWARD           KEY_EJECTCD          
+                KEY_NEXTSONG          KEY_PLAYPAUSE         KEY_PREVIOUSSONG      KEY_STOPCD           
+                KEY_RECORD            KEY_REWIND            KEY_PHONE             KEY_CONFIG           
+                KEY_HOMEPAGE          KEY_REFRESH           KEY_EXIT              KEY_EDIT             
+                KEY_SCROLLUP          KEY_SCROLLDOWN        KEY_NEW               KEY_REDO             
+                KEY_CLOSE             KEY_PLAY              KEY_FASTFORWARD       KEY_BASSBOOST        
+                KEY_PRINT             KEY_CAMERA            KEY_CHAT              KEY_SEARCH           
+                KEY_FINANCE           KEY_CANCEL            KEY_BRIGHTNESSDOWN    KEY_BRIGHTNESSUP     
+                KEY_KBDILLUMTOGGLE    KEY_KBDILLUMDOWN      KEY_KBDILLUMUP        KEY_SEND             
+                KEY_REPLY             KEY_FORWARDMAIL       KEY_SAVE              KEY_DOCUMENTS        
+                KEY_UNKNOWN           KEY_VIDEO_NEXT        KEY_BRIGHTNESS_AUTO   BTN_MISC             
+                KEY_SELECT            KEY_GOTO              KEY_INFO              KEY_PROGRAM          
+                KEY_PVR               KEY_SUBTITLE          KEY_FULL_SCREEN       KEY_KEYBOARD         
+                KEY_PC                KEY_TV                KEY_TV2               KEY_VCR              
+                KEY_VCR2              KEY_SAT               KEY_CD                KEY_TAPE             
+                KEY_TUNER             KEY_PLAYER            KEY_DVD               KEY_AUDIO            
+                KEY_VIDEO             KEY_MEMO              KEY_CALENDAR          KEY_RED              
+                KEY_GREEN             KEY_YELLOW            KEY_BLUE              KEY_CHANNELUP        
+                KEY_CHANNELDOWN       KEY_LAST              KEY_NEXT              KEY_RESTART          
+                KEY_SLOW              KEY_SHUFFLE           KEY_PREVIOUS          KEY_VIDEOPHONE       
+                KEY_GAMES             KEY_ZOOMIN            KEY_ZOOMOUT           KEY_ZOOMRESET        
+                KEY_WORDPROCESSOR     KEY_EDITOR            KEY_SPREADSHEET       KEY_GRAPHICSEDITOR   
+                KEY_PRESENTATION      KEY_DATABASE          KEY_NEWS              KEY_VOICEMAIL        
+                KEY_ADDRESSBOOK       KEY_MESSENGER         KEY_DISPLAYTOGGLE     KEY_SPELLCHECK       
+                KEY_LOGOFF            KEY_MEDIA_REPEAT      KEY_IMAGES            KEY_BUTTONCONFIG     
+                KEY_TASKMANAGER       KEY_JOURNAL           KEY_CONTROLPANEL      KEY_APPSELECT        
+                KEY_SCREENSAVER       KEY_VOICECOMMAND      KEY_ASSISTANT         KEY_BRIGHTNESS_MIN   
+                KEY_BRIGHTNESS_MAX    KEY_KBDINPUTASSIST_P     KEY_KBDINPUTASSIST_N     KEY_KBDINPUTASSIST_P         
+                KEY_KBDINPUTASSIST_N          KEY_KBDINPUTASSIST_A       KEY_KBDINPUTASSIST_C      
+    REL (0002): REL_HWHEEL           
+    ABS (0003): ABS_VOLUME            : value 0, min 0, max 1023, fuzz 0, flat 0, resolution 0
+    MSC (0004): MSC_SCAN             
+  input props:
+    <none>
 
 ######## Linux v9 ########
 PRoot: есть
@@ -75,3 +147,16 @@ GPT & Partition:
                         Set GPT entry start lba sector
   --parttype PARTTYPE   Partition type (user/boot1/rpmb/lu0 etc.)
   --skip SKIP           Skip partitions (comma separated names)
+
+######## Voice v2 ########
+Voice v2
+Этап: модуль загружен, подключение не запускалось
+Статус на экране: (пусто)
+Последняя ошибка: нет
+Последнее событие движка/relay: нет
+Движок: не загружен, подключение идёт: false
+Порт relay: 8767, агент: kiro-cli, активный: null
+ABI устройства: [arm64-v8a, armeabi-v7a, armeabi]
+dep-voice: скачана, 27 МБ
+файл dep-voice.apk: 28003901 байт, только чтение
+Доступ к микрофону: нет
