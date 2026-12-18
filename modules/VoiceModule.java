@@ -455,11 +455,12 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             if (!prefs.getBoolean("agentUserSelected", false)) {
                 int index = Arrays.asList(AGENTS).indexOf(preferred);
                 if (index >= 0 && !preferred.equals(currentAgent)) {
+                    boolean shouldRestart = activeAgent != null && !activeAgent.equals(preferred);
                     currentAgent = preferred;
-                    if (activeAgent != null && !activeAgent.equals(preferred)) activeAgent = null;
+                    if (shouldRestart) activeAgent = null;
                     prefs.edit().putString("agent", preferred).putInt("agentIndex", index).apply();
                     if (agentPicker != null) agentPicker.setSelection(index);
-                    if (engine != null && activeAgent == null) startAgent(prefs.getString("session:" + preferred, null));
+                    if (shouldRestart && engine != null) startAgent(prefs.getString("session:" + preferred, null));
                     setStatus("Выбран агент из omalauncher: " + preferred);
                 }
             }
