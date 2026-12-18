@@ -366,6 +366,7 @@ class VoiceEngine {
             link = current
             agentReady = false
             speechBuffer.setLength(0)
+            connection.send("P $name")
             connection.send("EXEC " + Base64.encodeToString(current.command(resume).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             current.open(resume).forEach(::handleEvent)
             emit(obj("started").put("agent", name))
