@@ -5,11 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
-import im.manus.universalhost.Deps
 
 /** Small host-owned picker so the dynamically loaded Voice module can receive an image URI. */
 class VoiceAttachmentActivity : Activity() {
-    companion object { private const val PICK_IMAGE = 4107 }
+    companion object {
+        private const val PICK_IMAGE = 4107
+        @Volatile private var voiceEngine: Any? = null
+        @JvmStatic fun setEngine(engine: Any?) { voiceEngine = engine }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +39,8 @@ class VoiceAttachmentActivity : Activity() {
         val uri: Uri? = if (resultCode == RESULT_OK) data?.data else null
         if (uri != null) {
             try {
-                val engine = Deps.create(this, "voice", "im.manus.deps.voice.VoiceEngine", Any::class.java)
+                val engine = voiceEngine ?: throw IllegalStateException("Voice engine не подключён")
+                voiceEngine = null
                 engine.javaClass.getMethod("attachImage", Uri::class.java).invoke(engine, uri)
                 Toast.makeText(this, "Изображение добавлено к следующему сообщению", Toast.LENGTH_SHORT).show()
             } catch (error: Throwable) {
