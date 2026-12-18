@@ -131,6 +131,13 @@ def main():
             sock.settimeout(None)
             relay = Relay(sock)
             relay.send("HELLO", TOKEN.encode())
+            preferred_file = os.path.join(os.path.expanduser("~"), ".config", "omalauncher", "agent")
+            try:
+                preferred_agent = open(preferred_file, "r", encoding="utf-8").read().strip()
+                if preferred_agent:
+                    relay.send("A", preferred_agent.encode("utf-8"))
+            except OSError:
+                pass
             log("connected")
             relay.serve()
             log("connection lost")
