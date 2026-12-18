@@ -97,6 +97,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if ("listen".equals(action)) listen();
         else if ("stop".equals(action)) stopVoice();
         else if ("connect".equals(action)) connect();
+        else if ("monitor:modelStatus".equals(data.get("command"))) return modelMonitor();
         return null;
     }
 
@@ -309,6 +310,38 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         invoke(e, "enableSupertonic", new Class<?>[]{boolean.class}, prefs.getInt("ttsMode", 0) == 1);
     }
 
+    private Map<String, Object> modelMonitor() {
+        Map<String, Object> result = new java.util.HashMap<String, Object>();
+        if (engine == null) {
+            result.put("values", new int[]{0});
+            result.put("value", "Voice ещё не загружен");
+            result.put("status", "Нажмите «Скачать Parakeet» или «Скачать Supertonic»");
+            return result;
+        }
+        try {
+            String raw = (String) engine.getClass().getMethod("modelStatus").invoke(engine);
+            JSONObject m = new JSONObject(raw);
+            long pDone = m.optLong("parakeetBytes"), pSize = m.optLong("parakeetSize");
+            long tDone = m.optLong("supertonicBytes"), tSize = m.optLong("supertonicSize");
+            int p = pSize > 0 ? (int) Math.min(100, pDone * 100 / pSize) : (m.optBoolean("parakeetDownloaded") ? 100 : 0);
+            int t = tSize > 0 ? (int) Math.min(100, tDone * 100 / tSize) : (m.optBoolean("supertonicDownloaded") ? 100 : 0);
+            int combined = (p + t) / 2;
+            result.put("values", new int[]{p, t, combined});
+            result.put("value", "Parakeet " + mb(pDone) + "/" + mb(pSize) + " МБ · Supertonic " + mb(tDone) + "/" + mb(tSize) + " МБ");
+            String statusText = (m.optBoolean("parakeetDownloading") || m.optBoolean("supertonicDownloading")) ? "Загрузка…" : "Parakeet " + (m.optBoolean("parakeetDownloaded") ? "готов" : "не загружен") + "; Supertonic " + (m.optBoolean("supertonicDownloaded") ? "готов" : "не загружен");
+            result.put("status", statusText);
+        } catch (Throwable e) {
+            result.put("values", new int[]{0});
+            result.put("value", "Состояние недоступно");
+            result.put("status", e.getMessage() == null ? "ошибка" : e.getMessage());
+        }
+        return result;
+    }
+
+    private String mb(long bytes) {
+        return String.valueOf(bytes / (1024 * 1024));
+    }
+
     private void loadEngineForSettings(Runnable after) {
         if (engine != null) { after.run(); return; }
         final Context c = service != null ? service : activity;
@@ -493,6 +526,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         items.add(SettingItem.action("downloadParakeet", "Скачать Parakeet", "Офлайн-распознавание речи"));
         items.add(SettingItem.action("downloadSupertonic", "Скачать Supertonic", "Офлайн-озвучивание ответов"));
         items.add(SettingItem.action("deleteModels", "Удалить офлайн-модели", "Освободить память телефона"));
+        items.add(SettingItem.monitor("modelStatus", "Состояние офлайн-моделей", "Показывает загрузку Parakeet и Supertonic"));
         items.add(SettingItem.action("copyRelay", "Скопировать команду Linux", "Запустить мост в терминале omalauncher"));
         return items;
     }
