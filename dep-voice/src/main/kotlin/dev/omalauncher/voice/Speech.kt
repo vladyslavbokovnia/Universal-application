@@ -18,7 +18,6 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.annotation.MainThread
-import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,7 +98,7 @@ class Speech(
         active = this
         error = null
         if (!available) {
-            error = context.getString(R.string.prompt_speech_no_recognizer)
+            error = "На устройстве нет доступного распознавания речи."
             return
         }
         held = hold
@@ -311,7 +310,7 @@ class Speech(
                 onDevice = false
                 return listen()
             }
-            if (text.isBlank()) error = context.getString(R.string.prompt_speech_refused)
+            if (text.isBlank()) error = "Речь не распознана."
             finish()
         }
     }
@@ -428,7 +427,7 @@ class Speech(
                         retried = true
                         main.postDelayed({ if (r === recognizer) listen() }, RETRY_MS)
                     } else {
-                        fail(code, R.string.prompt_speech_failed)
+                        fail(code, "Не удалось распознать речь")
                     }
                 // A segment can end so after partial results, the Pixel's recognizer for one: those words stay.
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
@@ -460,22 +459,22 @@ class Speech(
                             onDevice = false
                             listen()
                         }
-                        unavailable -> fail(code, R.string.prompt_speech_not_downloaded)
-                        else -> fail(code, R.string.prompt_speech_language)
+                        unavailable -> fail(code, "Языковой пакет распознавания не загружен")
+                        else -> fail(code, "Этот язык не поддерживается распознаванием речи")
                     }
                 }
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail(code, R.string.prompt_speech_mic_permission)
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail(code, R.string.prompt_speech_network)
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail(code, "Нет разрешения на микрофон")
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail(code, "Ошибка сети распознавания речи")
                 else -> fail(code, R.string.prompt_speech_failed)
             }
         }
 
         private fun fail(
             code: Int,
-            @StringRes message: Int,
+            message: String,
         ) {
             Log.w(TAG, "speech recognition failed ($code)")
-            if (text.isBlank()) error = context.getString(message, code)
+            if (text.isBlank()) error = "$message (код $code)"
             finish()
         }
 
