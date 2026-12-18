@@ -46,7 +46,7 @@ class VoiceForegroundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var foreground = false
-    private val releaseLater = Runnable { releaseWakeLock() }
+    private val releaseLater = Runnable { releaseWakeLock(); stopForeground(true); stopSelf() }
 
     override fun onCreate() {
         super.onCreate()
