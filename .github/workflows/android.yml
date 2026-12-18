@@ -22,9 +22,17 @@ jobs:
         python3 -m py_compile linux/voice-relay.py
         bash -n scripts/update-voice-upstream.sh
         python3 - <<'PY'
-        import ast, re
+        import ast
         source = open("scripts/update-voice-upstream.sh", encoding="utf-8").read()
-        blocks = re.findall(r"python3 - <<'PY'\\n(.*?)\\nPY", source, re.S)
+        blocks, current, inside = [], [], False
+        for line in source.splitlines():
+            if line == "python3 - <<'PY'":
+                inside, current = True, []
+            elif inside and line == "PY":
+                blocks.append(chr(10).join(current))
+                inside = False
+            elif inside:
+                current.append(line)
         if not blocks:
             raise SystemExit("No embedded Python blocks found in updater")
         for block in blocks:
