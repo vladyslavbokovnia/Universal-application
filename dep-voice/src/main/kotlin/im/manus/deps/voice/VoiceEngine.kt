@@ -434,14 +434,26 @@ class VoiceEngine {
             val match = Regex("(?<=[.!?。！？])\\s+|\\n+").find(speechBuffer) ?: break
             val sentence = speechBuffer.substring(0, match.range.first).trim()
             speechBuffer.delete(0, match.range.last + 1)
-            if (sentence.isNotEmpty()) { ensureAudio(); speaker?.speak(sentence) }
+            val clean = spokenText(sentence)
+            if (clean.isNotEmpty()) { ensureAudio(); speaker?.speak(clean) }
         }
     }
+
+    private fun spokenText(value: String): String =
+        value
+            .replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " ")
+            .replace(Regex("\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
+            .replace(Regex("https?://\\S+"), "a link")
+            .replace(Regex("[*_#`>|~]"), "")
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
 
     private fun flushSpeech() {
         val last = speechBuffer.toString().trim()
         speechBuffer.setLength(0)
-        if (last.isNotEmpty()) { ensureAudio(); speaker?.speak(last) }
+        val clean = spokenText(last)
+        if (clean.isNotEmpty()) { ensureAudio(); speaker?.speak(clean) }
     }
 
     private fun obj(type: String) = JSONObject().put("t", type)
