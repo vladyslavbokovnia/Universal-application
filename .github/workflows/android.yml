@@ -2,7 +2,7 @@ name: Build Universal Host and Modules
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feature/full-voice-port" ]
   workflow_dispatch:
 
 permissions:
@@ -181,7 +181,7 @@ jobs:
         mkdir -p prev_deps
         gh release download latest --pattern deps_hash.txt --dir prev_deps --clobber 2>/dev/null || true
         : > release_files/deps_hash.txt
-        for d in newpipe uhm steady gigaam; do
+        for d in newpipe uhm steady gigaam voice; do
           cur="$( { git ls-files -z "dep-$d" dep-api build.gradle settings.gradle gradle.properties ci/debug.keystore.b64 | xargs -0 sha256sum; echo "$SHERPA $VOICE_SHERPA"; } | sha256sum | cut -d' ' -f1)"
           old="$(grep "^$d " prev_deps/deps_hash.txt 2>/dev/null | cut -d' ' -f2 || true)"
           if [ -n "$old" ] && [ "$old" = "$cur" ] && gh release download latest --pattern "dep-$d.apk" --dir prev_deps --clobber 2>/dev/null && [ -s "prev_deps/dep-$d.apk" ]; then
