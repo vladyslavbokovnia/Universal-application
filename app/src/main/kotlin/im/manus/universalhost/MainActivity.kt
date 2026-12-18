@@ -197,6 +197,13 @@ class MainActivity : Activity() {
 
     /** Модуль с главным окном (список, плеер) открывается им отдельной карточкой; остальные: экраном настроек. */
     private fun openModule(target: String) {
+        if (target == OmaLauncherPlugin().name) {
+            val installed = OmaLauncherPlugin().launch(this)
+            if (!installed) {
+                Toast.makeText(this, "OMA Launcher не установлен. Открываю страницу APK.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val plugin = try { PluginRegistry.find(this, target) } catch (e: Throwable) { null }
         if (plugin is IMainViewProvider) startActivity(ModuleViewActivity.intentFor(this, target))
         else openSettings(target)

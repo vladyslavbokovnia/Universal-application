@@ -5,6 +5,15 @@ on:
     branches: [ "main", "feature/full-voice-port" ]
   pull_request:
     branches: [ "main" ]
+  pull_request:
+    paths:
+      - "app/**"
+      - "dep-api/**"
+      - "modules/**"
+      - "build.gradle"
+      - "settings.gradle"
+      - "gradle.properties"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions:
