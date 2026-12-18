@@ -9,6 +9,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -28,6 +29,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import dev.omalauncher.VoiceAttachmentActivity;
 import im.manus.universalhost.Deps;
 import im.manus.universalhost.IPlugin;
 import im.manus.universalhost.IMainViewProvider;
@@ -177,6 +179,14 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         input.setTextSize(16);
         root.addView(input, new LinearLayout.LayoutParams(-1, -2));
 
+        LinearLayout attachRow = new LinearLayout(context);
+        attachRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button photo = button(context, "Фото");
+        Button paste = button(context, "Вставить текст");
+        attachRow.addView(photo, new LinearLayout.LayoutParams(0, dp(46), 1));
+        attachRow.addView(paste, new LinearLayout.LayoutParams(0, dp(46), 1));
+        root.addView(attachRow);
+
         LinearLayout controls = new LinearLayout(context);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         Button mic = button(context, "ГОВОРИТЬ");
@@ -199,6 +209,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         copy.setOnClickListener(v -> copyRelayCommand());
         mic.setOnClickListener(v -> listen());
         send.setOnClickListener(v -> sendText());
+        photo.setOnClickListener(v -> attachPhoto());
+        paste.setOnClickListener(v -> attachClipboard());
         stop.setOnClickListener(v -> stopVoice());
         fresh.setOnClickListener(v -> newSession());
         resume.setOnClickListener(v -> resumeSession());
