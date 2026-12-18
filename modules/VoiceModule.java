@@ -143,7 +143,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         transcript.setTextColor(Color.WHITE);
         transcript.setTextSize(16);
         transcript.setPadding(dp(8), dp(8), dp(8), dp(8));
-        transcript.setText("Диалог появится здесь.");
+        transcript.setText(prefs.getString("transcript", "Диалог появится здесь."));
         scroll.addView(transcript);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, 0, 1);
         scrollLp.topMargin = dp(8);
@@ -182,7 +182,6 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         fresh.setOnClickListener(v -> newSession());
         resume.setOnClickListener(v -> resumeSession());
 
-        root.setKeepScreenOn(false);
         return root;
     }
 
@@ -255,7 +254,6 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         }
         long pause = prefs.getInt("pause", 18) * 100L;
         invoke(engine, "listen", new Class<?>[]{long.class}, pause);
-        if (root != null) root.setKeepScreenOn(true);
         setStatus("Слушаю…");
     }
 
@@ -305,6 +303,28 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         invoke(e, "useVoice", new Class<?>[]{String.class, String.class, float.class}, lang, voice, rate);
         invoke(e, "enableParakeet", new Class<?>[]{boolean.class}, prefs.getInt("speechMode", 0) == 1);
         invoke(e, "enableSupertonic", new Class<?>[]{boolean.class}, prefs.getInt("ttsMode", 0) == 1);
+    }
+
+    private void loadEngineForSettings(Runnable after) {
+        if (engine != null) { after.run(); return; }
+        final Context c = service != null ? service : activity;
+        if (c == null || connecting) return;
+        connecting = true;
+        new Thread(() -> {
+            try {
+                Deps.ensure(c, "voice", null);
+                Object e = Deps.create(c, "voice", "im.manus.deps.voice.VoiceEngine", Object.class);
+                Consumer<String> events = value -> main.post(() -> onEvent(value));
+                e.getClass().getMethod("open", Context.class, int.class, String.class, Consumer.class)
+                    .invoke(e, c.getApplicationContext(), PORT, token(), events);
+                engine = e;
+                applySettings();
+                main.post(() -> { connecting = false; after.run(); });
+            } catch (Throwable error) {
+                connecting = false;
+                main.post(() -> setStatus("Ошибка Voice: " + (error.getCause() == null ? error : error.getCause())));
+            }
+        }, "VoiceModule-settings").start();
     }
 
     private void onEvent(String raw) {
@@ -400,6 +420,12 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private void append(String text) {
         if (transcript == null) return;
         transcript.append(text);
+        if (prefs != null) {
+            String saved = prefs.getString("transcript", "");
+            String next = saved + text;
+            if (next.length() > 30000) next = next.substring(next.length() - 30000);
+            prefs.edit().putString("transcript", next).apply();
+        }
         if (transcript.getParent() instanceof ScrollView) {
             ScrollView scroll = (ScrollView) transcript.getParent();
             scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
@@ -462,12 +488,12 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (prefs == null) return;
         if ("agentIndex".equals(key)) { currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))]; prefs.edit().putString("agent", currentAgent).apply(); }
         if ("copyRelay".equals(key)) copyRelayCommand();
-        if ("downloadParakeet".equals(key) && engine != null) invoke(engine, "downloadParakeet", new Class<?>[0]);
-        if ("downloadSupertonic".equals(key) && engine != null) invoke(engine, "downloadSupertonic", new Class<?>[0]);
-        if ("deleteModels".equals(key) && engine != null) {
+        if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> invoke(engine, "downloadParakeet", new Class<?>[0]));
+        if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> invoke(engine, "downloadSupertonic", new Class<?>[0]));
+        if ("deleteModels".equals(key)) loadEngineForSettings(() -> {
             invoke(engine, "deleteParakeet", new Class<?>[0]);
             invoke(engine, "deleteSupertonic", new Class<?>[0]);
-        }
+        });
         if (engine != null) applySettings();
     }
 
