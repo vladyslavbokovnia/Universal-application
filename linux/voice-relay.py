@@ -13,6 +13,7 @@ import sys
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("VOICE_RELAY_PORT", "8767"))
 MAX_RECONNECT_WAIT = int(os.environ.get("VOICE_RELAY_WAIT", "600"))
+TOKEN = ""  # аутентификация убрана: relay слушает только localhost
 VOICE_AGENTS = (
     "claude", "codex", "grok", "opencode", "copilot", "kimi", "cursor-agent", "omp", "qwen", "mcode", "kiro-cli", "kilo", "devin", "commandcode", "agy", "hermes", "pi"
 )
