@@ -1,0 +1,7 @@
+Сборка упала. Коммит: 0f963ca: Voice: убрать токен аутентификации relay
+
+=== Первые ошибки ===
+grep: /home/runner/work/Universal-application/Universal-application/ci-build.log: No such file or directory
+
+=== Хвост вывода ===
+tail: cannot open '/home/runner/work/Universal-application/Universal-application/ci-build.log' for reading: No such file or directory
