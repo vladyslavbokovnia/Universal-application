@@ -477,7 +477,11 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     }
 
     private void setStatus(String text) {
-        if (status != null) status.setText(text);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (status != null) status.setText(text);
+        } else if (main != null) {
+            main.post(() -> { if (status != null) status.setText(text); });
+        }
     }
 
     private String token() {
