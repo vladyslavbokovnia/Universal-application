@@ -10,7 +10,7 @@ import time
 import sys
 
 HOST = "127.0.0.1"
-PORT = int(os.environ.get("VOICE_RELAY_PORT", "8766"))
+PORT = int(os.environ.get("VOICE_RELAY_PORT", "8767"))
 TOKEN = os.environ.get("VOICE_RELAY_TOKEN", "").strip()
 
 def log(message):
