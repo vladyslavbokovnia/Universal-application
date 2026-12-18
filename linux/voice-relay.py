@@ -155,10 +155,13 @@ def main():
                     relay.send("A", candidate.encode("utf-8"))
                     break
             log("connected")
-            unavailable_since = time.monotonic()
-            relay.serve()
+            try:
+                relay.serve()
+            except OSError:
+                pass
             log("connection lost")
             sock.close()
+            unavailable_since = time.monotonic()
         except KeyboardInterrupt:
             break
         except OSError as error:
