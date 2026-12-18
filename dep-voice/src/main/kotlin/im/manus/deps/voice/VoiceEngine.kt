@@ -131,7 +131,7 @@ class VoiceEngine {
         }
     }
 
-    fun stopListening() { main.post { speech?.stop() } }
+    fun stopListening() { main.post { speech?.cancel() } }
     fun speak(text: String) { main.post { ensureAudio(); speaker?.speak(text) } }
     fun stopSpeaking() { main.post { speaker?.stop() } }
 
