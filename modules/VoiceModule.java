@@ -182,7 +182,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         fresh.setOnClickListener(v -> newSession());
         resume.setOnClickListener(v -> resumeSession());
 
-        root.setKeepScreenOn(true);
+        root.setKeepScreenOn(false);
         return root;
     }
 
@@ -255,6 +255,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         }
         long pause = prefs.getInt("pause", 18) * 100L;
         invoke(engine, "listen", new Class<?>[]{long.class}, pause);
+        if (root != null) root.setKeepScreenOn(true);
         setStatus("Слушаю…");
     }
 
@@ -273,6 +274,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         invoke(engine, "stopListening", new Class<?>[0]);
         invoke(engine, "stopSpeaking", new Class<?>[0]);
         invoke(engine, "cancel", new Class<?>[0]);
+        if (root != null) root.setKeepScreenOn(false);
         setStatus("Остановлено.");
     }
 
@@ -440,10 +442,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     @Override public List<SettingItem> getSettingsSchema() {
         List<SettingItem> items = new ArrayList<SettingItem>();
         items.add(SettingItem.section("Голосовой диалог omalauncher"));
-        items.add(SettingItem.choice("agent", "Агент", "Агент, установленный в Linux omalauncher",
-            Arrays.asList(AGENTS), Math.max(0, Arrays.asList(AGENTS).indexOf(prefs == null ? "kiro-cli" : prefs.getString("agent", "kiro-cli")))));
+        items.add(SettingItem.choice("agentIndex", "Агент", "Агент, установленный в Linux omalauncher",
+            Arrays.asList(AGENTS), Math.max(0, Math.min(AGENTS.length - 1, prefs == null ? 10 : prefs.getInt("agentIndex", 10)))));
         items.add(SettingItem.text("language", "Язык", "Язык распознавания и синтеза, например ru или en", "ru"));
-        items.add(SettingItem.slider("pause", "Пауза перед отправкой, мс", "Автоматически отправлять распознанную фразу после паузы", 5, 50, 1, 18));
+        items.add(SettingItem.slider("pause", "Пауза перед отправкой, 0,1 с", "Автоматически отправлять распознанную фразу после паузы", 5, 50, 1, 18));
         items.add(SettingItem.slider("rate", "Скорость TTS, %", "Скорость системного или офлайн-голоса", 50, 200, 5, 100));
         items.add(SettingItem.choice("speechMode", "Распознавание", "Parakeet работает локально, без интернета; модель около 670 МБ",
             Arrays.asList("Системное Android", "Parakeet офлайн"), 0));
@@ -458,7 +460,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
 
     @Override public void onSettingChanged(String key) {
         if (prefs == null) return;
-        if ("agent".equals(key)) currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))];
+        if ("agentIndex".equals(key)) { currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))]; prefs.edit().putString("agent", currentAgent).apply(); }
         if ("copyRelay".equals(key)) copyRelayCommand();
         if ("downloadParakeet".equals(key) && engine != null) invoke(engine, "downloadParakeet", new Class<?>[0]);
         if ("downloadSupertonic".equals(key) && engine != null) invoke(engine, "downloadSupertonic", new Class<?>[0]);
