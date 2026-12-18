@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 jobs:
   sync:
@@ -33,7 +34,7 @@ jobs:
       - name: Download upstream Voice sources
         if: steps.upstream.outputs.changed == 'true'
         run: bash scripts/update-voice-upstream.sh "${{ steps.upstream.outputs.latest }}"
-      - name: Open update pull request
+      - name: Build and open update pull request
         if: steps.upstream.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,12 +46,34 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$branch"
-          git add dep-voice
+          git add dep-voice modules/VoiceModule.java linux/voice-relay.py
           git commit -m "Sync Voice from omalauncher ${tag}"
           git push --force origin "$branch"
+
+          # GITHUB_TOKEN push events do not start other workflows. Explicit workflow_dispatch does.
+          gh workflow run android.yml --ref "$branch"
+          run_id=""
+          status=""
+          conclusion=""
+          for attempt in $(seq 1 90); do
+            run_info="$(gh run list --workflow android.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId,status,conclusion --jq 'if length == 0 then empty else .[0] | [.databaseId, .status, (.conclusion // "")] | @tsv end')"
+            if [ -n "$run_info" ]; then
+              IFS=$'\\t' read -r run_id status conclusion <<< "$run_info"
+              if [ "$status" = "completed" ]; then
+                break
+              fi
+            fi
+            sleep 10
+          done
+          if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then
+            echo "Upstream Voice update did not pass the Android build."
+            if [ -n "$run_id" ]; then gh run view "$run_id" --log-failed || true; fi
+            exit 1
+          fi
+
           existing="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')"
           if [ -z "$existing" ]; then
             gh pr create --base main --head "$branch" \
               --title "Update Voice from omalauncher ${tag}" \
-              --body "Automated source refresh from the upstream omalauncher release ${tag}. The Universal application adapter and Linux relay are kept separate. CI must pass before merging."
+              --body "Automated source refresh from the upstream omalauncher release ${tag}. The Universal application adapter and Linux relay are kept separate. The Android build is run before this PR is opened."
           fi
