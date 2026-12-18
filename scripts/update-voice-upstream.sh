@@ -87,7 +87,7 @@ default_index = agents.index(default_agent)
 
 module = Path("modules/VoiceModule.java")
 s = module.read_text()
-decl = "    private static final String[] AGENTS = {\\n        " + ", ".join('"' + a + '"' for a in agents) + "\n    };"
+decl = "    private static final String[] AGENTS = {\n        " + ", ".join('"' + a + '"' for a in agents) + "\n    };"
 s, count = re.subn(r'    private static final String\[\] AGENTS = \{.*?\};', decl, s, count=1, flags=re.S)
 if count != 1:
     raise SystemExit("Could not update VoiceModule AGENTS list")
