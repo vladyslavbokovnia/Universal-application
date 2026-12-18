@@ -82,6 +82,31 @@ class Relay:
             if line.startswith(b"EXEC "):
                 try: self.execute(base64.b64decode(line[5:]).decode("utf-8"))
                 except Exception as error: self.send("E", ("bad EXEC: " + str(error)).encode())
+            elif line.startswith(b"FILE "):
+                try:
+                    _, raw_name, encoded = line.split(b" ", 2)
+                    name = os.path.basename(raw_name.decode("ascii"))
+                    if not name.startswith("picture-") or not name.endswith(".jpg"):
+                        raise ValueError("invalid attachment name")
+                    data = base64.b64decode(encoded, validate=True)
+                    if len(data) > 2 * 1024 * 1024:
+                        raise ValueError("attachment exceeds 2 MB")
+                    folder = os.path.join(os.path.expanduser("~"), ".cache", "omalauncher", "voice-images")
+                    os.makedirs(folder, exist_ok=True)
+                    path = os.path.join(folder, name)
+                    with open(path, "wb") as image_file:
+                        image_file.write(data)
+                    images = sorted(
+                        (os.path.join(folder, item) for item in os.listdir(folder) if item.endswith(".jpg")),
+                        key=os.path.getmtime
+                    )
+                    for old in images[:-30]:
+                        try: os.remove(old)
+                        except OSError: pass
+                    self.send("F", path.encode("utf-8"))
+                    log("saved image attachment: " + name)
+                except Exception as error:
+                    self.send("E", ("bad FILE: " + str(error)).encode())
             elif line.startswith(b"I "):
                 proc = self.proc
                 if proc and proc.stdin:
