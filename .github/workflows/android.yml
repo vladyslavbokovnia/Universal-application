@@ -51,8 +51,13 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
-        yes | sdkmanager --licenses >/dev/null
-        sdkmanager "platforms;android-34"
+        sdkmanager_bin="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -x "$sdkmanager_bin" ]; then
+          sdkmanager_bin="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+        fi
+        test -x "$sdkmanager_bin"
+        yes | "$sdkmanager_bin" --licenses >/dev/null || true
+        "$sdkmanager_bin" "platforms;android-34"
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
     # Библиотека sherpa-onnx для dep-gigaam лежит в релизах проекта k2-fsa, а не в Maven: перед сборкой её AAR кладётся в dep-gigaam/libs.
@@ -64,7 +69,7 @@ jobs:
         curl -fL --retry 3 -o dep-gigaam/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.39/sherpa-onnx-static-link-onnxruntime-1.12.39.aar"
         ls -l dep-gigaam/libs
     # Одна сборка делает сразу всё: app-debug.apk и контейнеры зависимостей dep-newpipe-debug.apk, dep-uhm-debug.apk, dep-steady-debug.apk, dep-gigaam-debug.apk.
-    - name: Download sherpa-onnx 2.0.3 AAR for dep-voice
+    - name: Download pinned sherpa-onnx AAR for dep-voice
       shell: bash
       run: |
         set -euo pipefail
