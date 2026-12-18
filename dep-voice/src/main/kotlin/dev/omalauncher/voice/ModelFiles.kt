@@ -140,7 +140,7 @@ internal class ModelFiles(
     private fun fetchAll(context: Context) {
         val missing = size - parts.sumOf { have(context, it) }
         val free = dir(context).apply { mkdirs() }.usableSpace
-        if (free < missing + SPARE) throw IOException(context.getString(R.string.voice_parakeet_space, size(context, missing)))
+        if (free < missing + SPARE) throw IOException("Недостаточно свободного места для модели Parakeet: ${size(context, missing)}")
         var before = 0L
         for (part in parts) {
             val start = before
@@ -204,7 +204,7 @@ internal class ModelFiles(
             }
         if (!sound) {
             partial.delete()
-            throw IOException(context.getString(R.string.voice_parakeet_damaged))
+            throw IOException("Файлы модели Parakeet повреждены или неполные.")
         }
         if (!partial.renameTo(target)) throw IOException("can't rename $partial")
     }
