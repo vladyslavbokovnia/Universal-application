@@ -241,6 +241,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         currentAgent = selectedAgent();
         prefs.edit().putString("agent", currentAgent).apply();
         if (engine != null) {
+            copyRelayCommand();
             startAgent(prefs.getString("session:" + currentAgent, null));
             return;
         }
