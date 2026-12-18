@@ -14,6 +14,9 @@ class SpeakNowActivity : Activity() {
         val ask = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE)?.let {
+            ask.putExtra(RecognizerIntent.EXTRA_LANGUAGE, it)
+        }
         try {
             startActivityForResult(ask, REQUEST)
         } catch (_: Throwable) {
