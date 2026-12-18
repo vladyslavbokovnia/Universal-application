@@ -501,8 +501,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (prefs == null) return;
         if ("agentIndex".equals(key)) { currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))]; prefs.edit().putString("agent", currentAgent).apply(); }
         if ("copyRelay".equals(key)) copyRelayCommand();
-        if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> { Toast.makeText(service, "Загружается офлайн-модель Parakeet.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadParakeet", new Class<?>[0]); });
-        if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> { Toast.makeText(service, "Загружается офлайн-модель Supertonic.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadSupertonic", new Class<?>[0]); });
+        if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Parakeet.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadParakeet", new Class<?>[0]); });
+        if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Supertonic.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadSupertonic", new Class<?>[0]); });
         if ("deleteModels".equals(key)) loadEngineForSettings(() -> {
             invoke(engine, "deleteParakeet", new Class<?>[0]);
             invoke(engine, "deleteSupertonic", new Class<?>[0]);
