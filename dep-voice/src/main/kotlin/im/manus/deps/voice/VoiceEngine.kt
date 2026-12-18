@@ -122,7 +122,8 @@ class VoiceEngine {
                     prompt(heard)
                 } else emit(obj("dictation").put("text", ""))
             }
-            emit(obj("speech").put("state", "listening"))
+            if (s.error != null) emit(obj("error").put("message", s.error))
+            else emit(obj("speech").put("state", "listening"))
         }
     }
 
