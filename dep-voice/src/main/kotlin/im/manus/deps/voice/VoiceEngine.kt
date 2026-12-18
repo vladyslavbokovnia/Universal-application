@@ -48,6 +48,7 @@ class VoiceEngine {
     private var rate = 1.0f
     private val speechBuffer = StringBuilder()
     private val pendingPrompts = java.util.ArrayDeque<String>()
+    private var agentReady = false
 
     private class Relay(private val socket: Socket) {
         private val out: OutputStream = socket.getOutputStream()
@@ -91,7 +92,7 @@ class VoiceEngine {
     fun prompt(text: String) {
         main.post {
             val current = link
-            if (current == null) {
+            if (current == null || !agentReady) {
                 pendingPrompts.addLast(text)
                 emit(obj("waiting").put("agent", agent ?: ""))
             } else current.prompt(text)
@@ -248,7 +249,7 @@ class VoiceEngine {
             connection.close()
             if (relay === connection) {
                 relay = null
-                main.post { link = null; emit(obj("relay").put("state", "lost")) }
+                main.post { link = null; agentReady = false; emit(obj("relay").put("state", "lost")) }
             }
         }
     }
@@ -268,6 +269,7 @@ class VoiceEngine {
             }
             val current = factory { line -> relay?.send("I $line") }
             link = current
+            agentReady = false
             speechBuffer.setLength(0)
             connection.send("EXEC " + Base64.encodeToString(current.command(resume).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             current.open(resume).forEach(::handleEvent)
@@ -280,6 +282,7 @@ class VoiceEngine {
     private fun stopLink() {
         if (link != null) try { relay?.send("KILL") } catch (_: Throwable) {}
         link = null
+        agentReady = false
         speechBuffer.setLength(0)
         pendingPrompts.clear()
         speaker?.stop()
@@ -288,12 +291,14 @@ class VoiceEngine {
     private fun onExit(code: String) {
         flushSpeech()
         link = null
+        agentReady = false
         emit(obj("exit").put("code", code))
     }
 
     private fun handleEvent(event: LinkEvent) {
         if (event == LinkEvent.ResumeFailed) resume = null
         if (event == LinkEvent.Ready) {
+            agentReady = true
             while (pendingPrompts.isNotEmpty()) {
                 val queued = pendingPrompts.removeFirst()
                 link?.prompt(queued)
