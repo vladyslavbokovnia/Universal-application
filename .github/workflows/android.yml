@@ -21,6 +21,15 @@ jobs:
         set -euo pipefail
         python3 -m py_compile linux/voice-relay.py
         bash -n scripts/update-voice-upstream.sh
+        python3 - <<'PY'
+        import ast, re
+        source = open("scripts/update-voice-upstream.sh", encoding="utf-8").read()
+        blocks = re.findall(r"python3 - <<'PY'\\n(.*?)\\nPY", source, re.S)
+        if not blocks:
+            raise SystemExit("No embedded Python blocks found in updater")
+        for block in blocks:
+            ast.parse(block)
+        PY
     - name: Set up JDK 17
       uses: actions/setup-java@v4
       with:
