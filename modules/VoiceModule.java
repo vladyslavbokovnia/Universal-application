@@ -68,6 +68,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     private LinearLayout root;
     private StringBuilder currentReply = new StringBuilder();
     private String currentAgent = "kiro-cli";
+    private String activeAgent;
     private boolean connecting;
 
     @Override public String getName() { return "Voice"; }
@@ -259,7 +260,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         Object e = engine;
         if (e == null) return;
         currentAgent = selectedAgent();
-        invoke(e, "start", new Class<?>[]{String.class, String.class}, currentAgent, session);
+        activeAgent = currentAgent;
+        invoke(e, "start", new Class<?>[]{String.class, String.class}, activeAgent, session);
         setStatus("Жду соединения с Linux relay…");
     }
 
@@ -271,6 +273,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             setStatus("Разрешите доступ к микрофону и нажмите кнопку ещё раз.");
             return;
         }
+        if (activeAgent == null || !activeAgent.equals(selectedAgent())) {
+            String next = selectedAgent();
+            startAgent(prefs.getString("session:" + next, null));
+        }
         long pause = prefs.getInt("pause", 18) * 100L;
         invoke(engine, "listen", new Class<?>[]{long.class}, pause);
         setStatus("Слушаю…");
@@ -280,6 +286,10 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (engine == null) { connect(); return; }
         String text = input == null ? "" : input.getText().toString().trim();
         if (text.isEmpty()) return;
+        if (activeAgent == null || !activeAgent.equals(selectedAgent())) {
+            String next = selectedAgent();
+            startAgent(prefs.getString("session:" + next, null));
+        }
         append("\nВы: " + text + "\n");
         input.setText("");
         invoke(engine, "prompt", new Class<?>[]{String.class}, text);
@@ -386,7 +396,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if ("relay".equals(type)) {
             setStatus("Linux relay: " + o.optString("state"));
         } else if ("session".equals(type)) {
-            prefs.edit().putString("session:" + currentAgent, o.optString("id")).apply();
+            prefs.edit().putString("session:" + (activeAgent == null ? currentAgent : activeAgent), o.optString("id")).apply();
         } else if ("ready".equals(type)) {
             setStatus("Готово. Можно говорить или печатать.");
         } else if ("thinking".equals(type)) {
@@ -480,10 +490,11 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (transcript == null) return;
         transcript.append(text);
         if (prefs != null) {
-            String saved = prefs.getString("transcript:" + currentAgent, "");
+            String transcriptAgent = activeAgent == null ? currentAgent : activeAgent;
+            String saved = prefs.getString("transcript:" + transcriptAgent, "");
             String next = saved + text;
             if (next.length() > 30000) next = next.substring(next.length() - 30000);
-            prefs.edit().putString("transcript:" + currentAgent, next).apply();
+            prefs.edit().putString("transcript:" + transcriptAgent, next).apply();
         }
         if (transcript.getParent() instanceof ScrollView) {
             ScrollView scroll = (ScrollView) transcript.getParent();
