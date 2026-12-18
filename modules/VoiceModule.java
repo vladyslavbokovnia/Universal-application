@@ -301,7 +301,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         Object e = engine;
         if (e == null) return;
         String lang = prefs.getString("language", "ru");
-        String voice = prefs.getString("voice", null);
+        String voice = prefs.getString("voice", "");
+        if (voice != null && voice.trim().isEmpty()) voice = null;
         float rate = prefs.getInt("rate", 100) / 100f;
         invoke(e, "useVoice", new Class<?>[]{String.class, String.class, float.class}, lang, voice, rate);
         invoke(e, "enableParakeet", new Class<?>[]{boolean.class}, prefs.getInt("speechMode", 0) == 1);
@@ -459,14 +460,15 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
     }
 
     private void copyRelayCommand() {
-        if (activity == null) return;
+        final Context copyContext = activity != null ? activity : service;
+        if (copyContext == null) return;
         String command = "mkdir -p ~/.local/bin && curl -fsSL " +
             "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/feature/full-voice-port/linux/voice-relay.py " +
             "-o ~/.local/bin/voice-relay.py && VOICE_RELAY_TOKEN=" + token() +
             " python3 ~/.local/bin/voice-relay.py";
-        ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipboardManager clipboard = (ClipboardManager) copyContext.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("voice-relay", command));
-        Toast.makeText(activity, "Команда скопирована. Вставьте её в терминале omalauncher.", Toast.LENGTH_LONG).show();
+        Toast.makeText(copyContext, "Команда скопирована. Вставьте её в терминале omalauncher.", Toast.LENGTH_LONG).show();
     }
 
     private void invoke(Object target, String name, Class<?>[] types, Object... args) {
@@ -481,6 +483,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         items.add(SettingItem.choice("agentIndex", "Агент", "Агент, установленный в Linux omalauncher",
             Arrays.asList(AGENTS), Math.max(0, Math.min(AGENTS.length - 1, prefs == null ? 10 : prefs.getInt("agentIndex", 10)))));
         items.add(SettingItem.text("language", "Язык", "Язык распознавания и синтеза, например ru или en", "ru"));
+        items.add(SettingItem.text("voice", "Голос Android TTS", "Необязательно: точное имя системного голоса; пусто — голос по умолчанию", ""));
         items.add(SettingItem.slider("pause", "Пауза перед отправкой, 0,1 с", "Автоматически отправлять распознанную фразу после паузы", 5, 50, 1, 18));
         items.add(SettingItem.slider("rate", "Скорость TTS, %", "Скорость системного или офлайн-голоса", 50, 200, 5, 100));
         items.add(SettingItem.choice("speechMode", "Распознавание", "Parakeet работает локально, без интернета; модель около 670 МБ",
@@ -498,8 +501,8 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (prefs == null) return;
         if ("agentIndex".equals(key)) { currentAgent = AGENTS[Math.max(0, Math.min(AGENTS.length - 1, prefs.getInt(key, 10)))]; prefs.edit().putString("agent", currentAgent).apply(); }
         if ("copyRelay".equals(key)) copyRelayCommand();
-        if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> invoke(engine, "downloadParakeet", new Class<?>[0]));
-        if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> invoke(engine, "downloadSupertonic", new Class<?>[0]));
+        if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> { Toast.makeText(service, "Загружается офлайн-модель Parakeet.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadParakeet", new Class<?>[0]); });
+        if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> { Toast.makeText(service, "Загружается офлайн-модель Supertonic.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadSupertonic", new Class<?>[0]); });
         if ("deleteModels".equals(key)) loadEngineForSettings(() -> {
             invoke(engine, "deleteParakeet", new Class<?>[0]);
             invoke(engine, "deleteSupertonic", new Class<?>[0]);
