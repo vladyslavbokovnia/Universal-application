@@ -344,7 +344,8 @@ class VoiceEngine {
                     // Строки "HELLO ..." от старого relay игнорируются.
                 }
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            android.util.Log.e("VoiceEngine", "serve() exception", e)
         } finally {
             connection.close()
             if (relay === connection) {
