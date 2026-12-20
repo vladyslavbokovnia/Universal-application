@@ -200,6 +200,11 @@ public class Browser implements IPlugin, ISettingsProvider {
      * Загрузки blob:/data:. Запоминаем Blob при URL.createObjectURL (адрес из страницы потом нельзя прочитать вне её,
      * а fetch может запретить CSP) и имя из атрибута download у ссылки, по которой страница запускает скачивание.
      */
+    private static final String FAST_SCROLL_CSS =
+            "(function(){try{var s=document.createElement('style');s.textContent="
+            + "'html,body{scroll-behavior:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:none}';"
+            + "document.head.appendChild(s);}catch(e){}})();";
+
     private static final String DL_NAME_JS =
             "(function(){try{if(window.__udn)return;window.__udn=1;window.__udName='';var M={},K=[];"
             + "var oc=URL.createObjectURL,orv=URL.revokeObjectURL;"
@@ -3723,11 +3728,14 @@ public class Browser implements IPlugin, ISettingsProvider {
             s.setDisplayZoomControls(false);
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
             s.setMediaPlaybackRequiresUserGesture(false);   // скрипты запускают звук (new Audio().play()) не из касания
+            w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            w.setOverScrollMode(View.OVER_SCROLL_NEVER);
             applyUserAgent(t);
             try { CookieManager.getInstance().setAcceptThirdPartyCookies(w, true); } catch (Throwable ignored) { }
             w.addJavascriptInterface(new Bridge(t), t.bridgeName);
             w.addJavascriptInterface(new DlBridge(t), t.dlName);
             addDocStart(w, DL_NAME_JS);
+            addDocStart(w, FAST_SCROLL_CSS);
             if (sp.getBoolean("tts_bridge", true)) {
                 w.addJavascriptInterface(new TtsBridge(t), t.ttsName);
                 installTtsDocumentStart(t, w);
