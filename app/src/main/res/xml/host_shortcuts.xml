@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="accessibility_toggle"
+        android:enabled="true"
+        android:icon="@drawable/ic_accessibility_toggle"
+        android:shortcutShortLabel="@string/cmd_accessibility_toggle"
+        android:shortcutLongLabel="@string/cmd_accessibility_toggle">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="im.manus.universalhost"
+            android:targetClass="im.manus.universalhost.AccessibilityToggleActivity" />
+    </shortcut>
+</shortcuts>

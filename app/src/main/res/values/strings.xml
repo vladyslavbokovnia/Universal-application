@@ -15,4 +15,5 @@
     <string name="cmd_scroll_top">Браузер: В начало страницы</string>
     <string name="cmd_hub">Браузер: Показать или скрыть кнопку</string>
     <string name="cmd_open_browser">Браузер: Открыть браузер</string>
+    <string name="cmd_accessibility_toggle">Спец. возможности: вкл/выкл</string>
 </resources>

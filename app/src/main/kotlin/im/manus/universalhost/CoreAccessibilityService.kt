@@ -27,6 +27,7 @@ class CoreAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        ShizukuBridge.setAccessibilityOff(this, false)
         forceCapabilities()
         refreshPlugins()
         watchPluginDir()
