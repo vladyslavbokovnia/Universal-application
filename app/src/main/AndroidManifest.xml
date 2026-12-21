@@ -56,7 +56,25 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/host_shortcuts" />
         </activity>
+
+        <!-- Выбор службы для ярлыка-выключателя: полный экран; он же пункт в «App shortcut» Micro Gesture -->
+        <activity android:name=".AccessibilityPickerActivity" android:exported="true"
+            android:label="@string/cmd_accessibility_pick"
+            android:theme="@android:style/Theme.Black.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Сам выключатель: запускается только ярлыком (проверяет ключ) -->
+        <activity android:name=".AccessibilityToggleActivity" android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity=""
+            android:noHistory="true"
+            android:excludeFromRecents="true" />
 
         <activity android:name=".ModuleSettingsActivity" android:exported="false" />
         <!-- Главное окно модуля (список загрузок, плеер): отдельная карточка в «Недавних», без остальных настроек -->

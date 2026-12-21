@@ -27,6 +27,7 @@ class CoreAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        getSharedPreferences("module_Shizuku", MODE_PRIVATE).edit().putBoolean("accessibility_off", false).apply()
         forceCapabilities()
         refreshPlugins()
         watchPluginDir()

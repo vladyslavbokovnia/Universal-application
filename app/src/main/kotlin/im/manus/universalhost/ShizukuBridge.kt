@@ -31,6 +31,7 @@ object ShizukuBridge {
     private const val REQUEST_CODE = 4107
     private const val PREFS = "module_Shizuku"          // настройки модуля Shizuku, которые пишет хост
     private const val KEY_KEEP = "keep_accessibility"
+    private const val KEY_OFF = "accessibility_off"   // службу хоста выключили ярлыком: сама не возвращается
     private val SERVICE = ComponentName("im.manus.universalhost", "im.manus.universalhost.CoreAccessibilityService")
 
     private var appContext: Context? = null
@@ -201,10 +202,54 @@ object ShizukuBridge {
         ).ok
     }
 
+    /** Включена ли служба специальных возможностей (любого приложения). */
+    @JvmStatic
+    fun isServiceEnabled(ctx: Context, service: ComponentName): Boolean {
+        val cr = ctx.contentResolver
+        if (Settings.Secure.getInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) return false
+        val current = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        return current.split(':').any { ComponentName.unflattenFromString(it) == service }
+    }
+
+    /**
+     * Включает или выключает выбранную службу, остальные не трогает. Нужно WRITE_SECURE_SETTINGS или Shizuku.
+     * Вызывать из фонового потока.
+     */
+    @JvmStatic
+    fun setServiceEnabled(ctx: Context, service: ComponentName, on: Boolean): Boolean {
+        val cr = ctx.contentResolver
+        val current = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        val others = current.split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it) != service }
+        val value = (if (on) others + service.flattenToString() else others).joinToString(":")
+        val ok = if (hasSecureSettings(ctx)) {
+            try {
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value)
+                if (on) Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                true
+            } catch (e: Throwable) {
+                false
+            }
+        } else {
+            val enable = if (on) " && settings put secure accessibility_enabled 1" else ""
+            hasPermission() && exec("settings put secure enabled_accessibility_services '$value'$enable").ok
+        }
+        if (ok && service == SERVICE) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_OFF, !on).apply()
+        }
+        return ok
+    }
+
+    private fun autoEnable(ctx: Context) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // включили вручную в настройках: прежнее выключение ярлыком забывается
+        if (isServiceEnabled(ctx, SERVICE)) prefs.edit().putBoolean(KEY_OFF, false).apply()
+        if (keepAccessibility(ctx) && !prefs.getBoolean(KEY_OFF, false)) ensureAccessibility(ctx)
+    }
+
     /** Вызывается после перезагрузки и обновления приложения (фоновый поток). */
     @JvmStatic
     fun onBootOrUpdate(ctx: Context) {
-        if (keepAccessibility(ctx)) ensureAccessibility(ctx)
+        autoEnable(ctx)
     }
 
     private fun onBinder() {
@@ -223,7 +268,7 @@ object ShizukuBridge {
         val ctx = appContext ?: return
         Thread {
             grantSecureSettings(ctx)
-            if (keepAccessibility(ctx)) ensureAccessibility(ctx)
+            autoEnable(ctx)
         }.start()
         for (r in readyListeners) {
             try {
