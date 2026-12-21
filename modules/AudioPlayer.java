@@ -191,7 +191,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     };
 
     @Override public String getName() { return "Аудиоплеер"; }
-    @Override public int getVersion() { return 29; }
+    @Override public int getVersion() { return 31; }
     @Override public String getDescription() {
         return "Аудиоплеер и пульт: песни с устройства, управление другим плеером, геймпад, гарнитура, стик-циферблат по треку; "
                 + "загрузка звука и видео с переводом по ссылкам YouTube (бывший модуль «YouTube аудио»).";
@@ -593,6 +593,9 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                 if (c != null) try { c.close(); } catch (Throwable t) { }
             }
             loadVideos(order);
+            HashSet<String> have = new HashSet<String>();
+            for (Track t : tracks) if (t.path != null) have.add(t.path);
+            scanVideoDirs(have);
             sortByAdded();
         }
         if (curId != Long.MIN_VALUE) {
@@ -648,6 +651,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             while (c != null && c.moveToNext()) {
                 String path = c.getString(3);
                 if (path == null || have.contains(path) || !isVideoName(path)) continue;
+                have.add(path);
                 Track t = new Track();
                 t.id = VIDEO_ID_BASE + c.getLong(0);          // чтобы номера не совпали с номерами музыки
                 t.title = c.getString(1);
@@ -668,6 +672,66 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     }
 
     private static final long VIDEO_ID_BASE = 1000000000000L;
+
+    /** Папки «Видео» читаются и напрямую, в телефоне и на SD-карте: медиатека отдаёт их не всегда. */
+    private void scanVideoDirs(HashSet<String> have) {
+        String rel = YtAudioQueue.sharedPrefs(appCtx).getString("out_dir", "Music/YouTube");
+        if (rel == null || rel.trim().length() == 0) rel = "Music/YouTube";
+        HashSet<File> dirs = new HashSet<File>();
+        for (File root : new File[]{Environment.getExternalStorageDirectory(), YtAudioQueue.sdRoot(appCtx)}) {
+            if (root == null) continue;
+            for (String r : new String[]{rel.trim(), "Music/YouTube"}) {
+                File d = new File(new File(root, r), "Видео");
+                dirs.add(d);
+                dirs.add(new File(d, TRASH_DIR));
+            }
+        }
+        for (File d : dirs) {
+            File[] list = d.listFiles();
+            if (list == null) continue;
+            for (File f : list) {
+                String path = f.getAbsolutePath();
+                String n = f.getName();
+                if (n.startsWith(".") || !f.isFile() || !isVideoName(n) || have.contains(path)) continue;
+                have.add(path);
+                Track t = new Track();
+                t.id = 2 * VIDEO_ID_BASE + (path.hashCode() & 0xffffffffL);
+                t.title = n.substring(0, n.lastIndexOf('.'));
+                t.artist = "Видео";
+                t.path = path;
+                t.added = f.lastModified() / 1000;
+                t.video = true;
+                t.uri = Uri.fromFile(f);
+                tracks.add(t);
+            }
+        }
+    }
+
+    /** Стереть файл: прочитанный из папки напрямую или через медиатеку. */
+    private boolean removeFile(Track t) {
+        if (!"file".equals(t.uri.getScheme())) return appCtx.getContentResolver().delete(t.uri, null, null) > 0;
+        boolean ok = new File(t.path).delete();
+        if (ok) rescan(t.path);
+        return ok;
+    }
+
+    private void rescan(String... paths) {
+        android.media.MediaScannerConnection.scanFile(appCtx, paths, null, null);
+    }
+
+    /** SD-карта и файлы вне медиатеки: перенос переименованием, иначе удаление стирало бы файл насовсем. */
+    private boolean fileMove(Track t, boolean back) {
+        File from = new File(t.path);
+        File dir = from.getParentFile();
+        if (dir == null || (back && !TRASH_DIR.equals(dir.getName()))) return false;
+        File to = new File(back ? dir.getParentFile() : new File(dir, TRASH_DIR), from.getName());
+        File toDir = to.getParentFile();
+        if (to.exists() || (!toDir.isDirectory() && !toDir.mkdirs()) || !from.renameTo(to)) return false;
+        rescan(from.getAbsolutePath(), to.getAbsolutePath());
+        t.path = to.getAbsolutePath();
+        t.uri = Uri.fromFile(to);
+        return true;
+    }
 
     /** Порядок списка по времени добавления: песни и готовые видео вместе (иначе видео всегда шли бы после всех песен). Песни из «Поделиться» остаются в начале. */
     private void sortByAdded() {
@@ -711,6 +775,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                 }
             };
             appCtx.getContentResolver().registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObs);
+            appCtx.getContentResolver().registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObs);
         } catch (Throwable t) {
             mediaObs = null;
         }
@@ -1713,8 +1778,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             trashLogAdd(u, lists.toString());
         } else {
             try {
-                int n = appCtx.getContentResolver().delete(t.uri, null, null);
-                if (n <= 0) throw new Exception("система отказала");
+                if (!removeFile(t)) throw new Exception("система отказала");
             } catch (Throwable th) {
                 toast("Не удалось удалить");
                 speak("Не удалось удалить");
@@ -1812,9 +1876,8 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     /** Перенос файла средствами медиатеки (номер и адрес трека не меняются): в «Удалённые» или обратно. */
     private boolean trashMove(Track t, boolean back) {
         if (t == null || t.uri == null || t.id < 0 || t.path == null || appCtx == null) return false;
-        if (Build.VERSION.SDK_INT < 29) return false;
         String rel = relativeDir(t.path);
-        if (rel == null) return false;
+        if (rel == null || "file".equals(t.uri.getScheme()) || Build.VERSION.SDK_INT < 29) return fileMove(t, back);
         String target;
         if (back) {
             String tail = TRASH_DIR + "/";
@@ -1903,7 +1966,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                 if (isTrashed(x) && x.uri != null && x.uri.toString().equals(e[0])) { t = x; break; }
             }
             if (t != null) {
-                try { appCtx.getContentResolver().delete(t.uri, null, null); } catch (Throwable th) { continue; }
+                try { removeFile(t); } catch (Throwable th) { continue; }
                 plPurge(t);
             }
             l.remove(k);
@@ -1923,6 +1986,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             return;
         }
         String lists = trashLogTake(u);
+        u = t.uri.toString();                        // у файла, перенесённого переименованием, адрес сменился
         loadTracks();
         int ti = -1;
         for (int i = 0; i < tracks.size(); i++) {
@@ -3263,6 +3327,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             float d = ctx.getResources().getDisplayMetrics().density;
             row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
+            setTag("own_gear");                                  // шестерёнка внутри панели: хост свою не ставит
             addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             SharedPreferences p = prefs();
             if (p != null && p.getInt("bar_count", -1) < 0) {         // первый запуск: столько кнопок, сколько раньше помещалось
@@ -3309,6 +3374,20 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             add.setBackground(frame(ctx, 0xFF888888, 1));
             add.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) { barAdd(ctx); }
+            });
+            GlowText gear = button(ctx);                             // настройки: самая последняя в прокрутке
+            gear.setText("⚙");
+            gear.setTextSize(22);
+            gear.setTextColor(0xFFFFFFFF);
+            gear.setBackground(frame(ctx, 0xFF888888, 1));
+            gear.setContentDescription("Настройки модуля");
+            gear.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    Intent i = new Intent().setClassName(ctx, "im.manus.universalhost.ModuleSettingsActivity")
+                            .putExtra("target", getName());
+                    if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try { ctx.startActivity(i); } catch (Throwable t) { toast("⚠️"); }
+                }
             });
             refresh();
         }

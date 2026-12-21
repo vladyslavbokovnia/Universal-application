@@ -118,7 +118,8 @@ class ModuleViewActivity : Activity() {
             row.orientation = LinearLayout.HORIZONTAL
             row.gravity = Gravity.CENTER_VERTICAL
             row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
+            // панель с тегом own_gear держит настройки сама, в конце прокрутки
+            if (bar.tag != "own_gear") row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
                 setMargins((4 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
             })
             root.addView(row, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
