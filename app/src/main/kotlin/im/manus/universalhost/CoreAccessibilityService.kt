@@ -27,8 +27,42 @@ class CoreAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        forceCapabilities()
         refreshPlugins()
         watchPluginDir()
+    }
+
+    /**
+     * Android на некоторых устройствах игнорирует canRetrieveWindowContent из XML —
+     * устанавливаем capabilities программно сразу при подключении службы.
+     */
+    private fun forceCapabilities() {
+        try {
+            val info = serviceInfo ?: return
+            val need = (1 /* CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT */ or
+                        4 /* CAPABILITY_CAN_PERFORM_GESTURES */ or
+                        8 /* CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS */)
+            if ((info.capabilities and need) == need) return
+            info.flags = info.flags or
+                android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
+                android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            try {
+                android.accessibilityservice.AccessibilityServiceInfo::class.java
+                    .getMethod("setCapabilities", Int::class.javaPrimitiveType)
+                    .invoke(info, info.capabilities or need)
+            } catch (_: Throwable) {
+                for (name in listOf("capabilities", "mCapabilities")) {
+                    try {
+                        val f = android.accessibilityservice.AccessibilityServiceInfo::class.java.getDeclaredField(name)
+                        f.isAccessible = true
+                        f.setInt(info, info.capabilities or need)
+                        break
+                    } catch (_: Throwable) {}
+                }
+            }
+            setServiceInfo(info)
+        } catch (_: Throwable) {}
     }
 
     /**
