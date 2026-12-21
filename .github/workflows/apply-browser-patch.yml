@@ -62,6 +62,16 @@ jobs:
           set -euo pipefail
           mkdir -p dep-gigaam/libs
           curl -fL --retry 3 -o dep-gigaam/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.39/sherpa-onnx-static-link-onnxruntime-1.12.39.aar"
+      - name: Download pinned sherpa-onnx AAR for dep-voice
+        if: steps.apply.outputs.has_patches == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dep-voice/libs
+          version="$(cat dep-voice/SHERPA_VERSION)"
+          digest="$(cat dep-voice/SHERPA_SHA256)"
+          curl -fL --retry 3 -o dep-voice/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/sherpa-onnx-static-link-onnxruntime-${version}.aar"
+          echo "${digest}  dep-voice/libs/sherpa-onnx.aar" | sha256sum -c -
       - name: Build host
         if: steps.apply.outputs.has_patches == 'true'
         shell: bash
