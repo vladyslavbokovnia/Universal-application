@@ -1,0 +1,54 @@
+diff --git a/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt b/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt
+index 3002f8c..fcd326f 100644
+--- a/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt
++++ b/app/src/main/kotlin/im/manus/universalhost/ModuleViewActivity.kt
+@@ -119,5 +119,6 @@ class ModuleViewActivity : Activity() {
+             row.gravity = Gravity.CENTER_VERTICAL
+             row.addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
+-            row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
++            // панель с тегом own_gear держит настройки сама, в конце прокрутки
++            if (bar.tag != "own_gear") row.addView(makeGear(), LinearLayout.LayoutParams(gearSize, gearSize).apply {
+                 setMargins((4 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
+             })
+diff --git a/modules/AudioPlayer.java b/modules/AudioPlayer.java
+index 1ef0640..34818fb 100644
+--- a/modules/AudioPlayer.java
++++ b/modules/AudioPlayer.java
+@@ -192,5 +192,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+ 
+     @Override public String getName() { return "Аудиоплеер"; }
+-    @Override public int getVersion() { return 29; }
++    @Override public int getVersion() { return 30; }
+     @Override public String getDescription() {
+         return "Аудиоплеер и пульт: песни с устройства, управление другим плеером, геймпад, гарнитура, стик-циферблат по треку; "
+@@ -712,4 +712,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+             };
+             appCtx.getContentResolver().registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObs);
++            appCtx.getContentResolver().registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObs);
+         } catch (Throwable t) {
+             mediaObs = null;
+@@ -3264,4 +3265,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+             row = new LinearLayout(ctx);
+             row.setOrientation(LinearLayout.HORIZONTAL);
++            setTag("own_gear");                                  // шестерёнка внутри панели: хост свою не ставит
+             addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+             SharedPreferences p = prefs();
+@@ -3311,4 +3313,18 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+                 @Override public void onClick(View v) { barAdd(ctx); }
+             });
++            GlowText gear = button(ctx);                             // настройки: самая последняя в прокрутке
++            gear.setText("⚙");
++            gear.setTextSize(22);
++            gear.setTextColor(0xFFFFFFFF);
++            gear.setBackground(frame(ctx, 0xFF888888, 1));
++            gear.setContentDescription("Настройки модуля");
++            gear.setOnClickListener(new OnClickListener() {
++                @Override public void onClick(View v) {
++                    Intent i = new Intent().setClassName(ctx, "im.manus.universalhost.ModuleSettingsActivity")
++                            .putExtra("target", getName());
++                    if (!(ctx instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++                    try { ctx.startActivity(i); } catch (Throwable t) { toast("⚠️"); }
++                }
++            });
+             refresh();
+         }
