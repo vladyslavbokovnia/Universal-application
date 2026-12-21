@@ -1,0 +1,302 @@
+Checking ci/patches/0013-player-gear-video-observer.patch
+Applying ci/patches/0013-player-gear-video-observer.patch
+
+Welcome to Gradle 8.7!
+
+Here are the highlights of this release:
+ - Compiling and testing with Java 22
+ - Cacheable Groovy script compilation
+ - New methods in lazy collection properties
+
+For more details see https://docs.gradle.org/8.7/release-notes.html
+
+Starting a Gradle Daemon (subsequent builds will be faster)
+Checking the license for package Android SDK Platform 33 in /usr/local/lib/android/sdk/licenses
+License for package Android SDK Platform 33 accepted.
+Preparing "Install Android SDK Platform 33 (revision 3)".
+"Install Android SDK Platform 33 (revision 3)" ready.
+Installing Android SDK Platform 33 in /usr/local/lib/android/sdk/platforms/android-33
+"Install Android SDK Platform 33 (revision 3)" complete.
+"Install Android SDK Platform 33 (revision 3)" finished.
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :dep-api:preBuild UP-TO-DATE
+> Task :dep-api:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugResValues
+> Task :dep-api:generateDebugResValues
+> Task :dep-api:writeDebugAarMetadata
+> Task :dep-api:generateDebugResources
+> Task :app:checkDebugAarMetadata
+> Task :dep-api:packageDebugResources
+> Task :app:mapDebugSourceSetPaths
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :dep-api:extractDeepLinksDebug
+> Task :dep-api:compileDebugLibraryResources
+> Task :app:parseDebugLocalResources
+> Task :dep-api:javaPreCompileDebug
+> Task :dep-api:parseDebugLocalResources
+> Task :app:javaPreCompileDebug
+> Task :dep-api:processDebugManifest
+> Task :app:mergeDebugShaders
+> Task :dep-api:generateDebugRFile
+> Task :app:mergeDebugResources
+
+> Task :app:processDebugMainManifest
+package="im.manus.universalhost" found in source AndroidManifest.xml: /home/runner/work/Universal-application/Universal-application/app/src/main/AndroidManifest.xml.
+Setting the namespace via the package attribute in the source AndroidManifest.xml is no longer supported, and the value is ignored.
+Recommendation: remove package="im.manus.universalhost" from the source AndroidManifest.xml: /home/runner/work/Universal-application/Universal-application/app/src/main/AndroidManifest.xml.
+
+> Task :app:processDebugManifest
+> Task :dep-api:compileDebugJavaWithJavac
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :dep-api:mergeDebugShaders
+> Task :dep-api:bundleLibCompileToJarDebug
+> Task :dep-api:compileDebugShaders NO-SOURCE
+> Task :dep-api:generateDebugAssets UP-TO-DATE
+> Task :dep-api:packageDebugAssets
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :dep-api:processDebugJavaRes NO-SOURCE
+> Task :app:processDebugManifestForPackage
+> Task :app:desugarDebugFileDependencies
+> Task :app:checkDebugDuplicateClasses
+> Task :dep-api:bundleLibRuntimeToDirDebug
+> Task :app:processDebugResources
+> Task :app:mergeLibDexDebug
+> Task :app:mergeExtDexDebug
+> Task :app:fetchProot
+> Task :app:mergeDebugJniLibFolders
+> Task :dep-api:mergeDebugJniLibFolders
+> Task :dep-api:mergeDebugNativeLibs NO-SOURCE
+> Task :app:validateSigningDebug
+> Task :dep-api:copyDebugJniLibsProjectOnly
+> Task :app:writeDebugAppMetadata
+> Task :app:mergeDebugNativeLibs
+> Task :app:writeDebugSigningConfigVersions
+> Task :dep-api:stripDebugDebugSymbols NO-SOURCE
+> Task :dep-api:copyDebugJniLibsProjectAndLocalJars
+
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libproot.so, libproot_loader.so.
+
+> Task :dep-api:extractDebugAnnotations
+> Task :dep-api:extractDeepLinksForAarDebug
+> Task :dep-api:mergeDebugGeneratedProguardFiles
+> Task :dep-api:mergeDebugConsumerProguardFiles
+> Task :dep-api:prepareDebugArtProfile
+> Task :dep-api:prepareLintJarForPublish
+> Task :dep-gigaam:preBuild UP-TO-DATE
+> Task :dep-gigaam:preDebugBuild UP-TO-DATE
+> Task :dep-gigaam:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :dep-gigaam:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :dep-api:mergeDebugJavaResource
+> Task :dep-gigaam:checkDebugAarMetadata
+> Task :dep-api:syncDebugLibJars
+> Task :dep-api:bundleDebugAar
+> Task :dep-api:assembleDebug
+> Task :dep-gigaam:generateDebugResValues
+> Task :dep-gigaam:mapDebugSourceSetPaths
+> Task :dep-gigaam:generateDebugResources
+> Task :dep-gigaam:mergeDebugResources
+> Task :dep-gigaam:packageDebugResources
+> Task :dep-gigaam:createDebugCompatibleScreenManifests
+> Task :dep-gigaam:parseDebugLocalResources
+> Task :dep-gigaam:extractDeepLinksDebug
+> Task :dep-gigaam:processDebugMainManifest
+> Task :dep-gigaam:processDebugManifest
+> Task :dep-gigaam:javaPreCompileDebug
+> Task :dep-gigaam:processDebugManifestForPackage
+> Task :dep-gigaam:mergeDebugShaders
+> Task :dep-gigaam:compileDebugShaders NO-SOURCE
+> Task :dep-gigaam:generateDebugAssets UP-TO-DATE
+> Task :dep-gigaam:mergeDebugAssets
+> Task :dep-gigaam:compressDebugAssets
+> Task :dep-gigaam:checkDebugDuplicateClasses
+> Task :dep-gigaam:processDebugResources
+> Task :dep-gigaam:desugarDebugFileDependencies
+> Task :dep-gigaam:mergeExtDexDebug
+> Task :dep-gigaam:mergeLibDexDebug
+> Task :dep-gigaam:mergeDebugJniLibFolders
+> Task :dep-gigaam:mergeDebugNativeLibs
+
+> Task :dep-gigaam:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libonnxruntime.so, libsherpa-onnx-jni.so.
+
+> Task :dep-gigaam:validateSigningDebug
+> Task :dep-gigaam:writeDebugAppMetadata
+> Task :dep-gigaam:writeDebugSigningConfigVersions
+> Task :dep-newpipe:preBuild UP-TO-DATE
+> Task :dep-newpipe:preDebugBuild UP-TO-DATE
+> Task :dep-newpipe:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :dep-newpipe:javaPreCompileDebug
+> Task :dep-newpipe:checkDebugAarMetadata
+> Task :dep-newpipe:generateDebugResValues
+> Task :dep-newpipe:mapDebugSourceSetPaths
+> Task :dep-newpipe:generateDebugResources
+> Task :dep-newpipe:mergeDebugResources
+> Task :dep-newpipe:packageDebugResources
+> Task :dep-newpipe:parseDebugLocalResources
+> Task :dep-newpipe:createDebugCompatibleScreenManifests
+> Task :dep-newpipe:extractDeepLinksDebug
+> Task :dep-newpipe:processDebugMainManifest
+> Task :dep-newpipe:processDebugManifest
+> Task :dep-newpipe:processDebugManifestForPackage
+> Task :dep-newpipe:processDebugResources
+> Task :dep-newpipe:compileDebugJavaWithJavac
+> Task :dep-gigaam:compileDebugKotlin
+> Task :dep-newpipe:mergeDebugShaders
+> Task :dep-gigaam:compileDebugJavaWithJavac NO-SOURCE
+> Task :dep-gigaam:processDebugJavaRes
+> Task :dep-gigaam:mergeDebugJavaResource
+> Task :dep-gigaam:dexBuilderDebug
+> Task :dep-newpipe:compileDebugShaders NO-SOURCE
+> Task :dep-newpipe:generateDebugAssets UP-TO-DATE
+> Task :dep-newpipe:mergeDebugAssets
+> Task :dep-gigaam:mergeProjectDexDebug
+> Task :dep-newpipe:compressDebugAssets
+> Task :dep-gigaam:packageDebug
+> Task :dep-gigaam:createDebugApkListingFileRedirect
+> Task :dep-gigaam:assembleDebug
+> Task :dep-newpipe:processDebugJavaRes NO-SOURCE
+> Task :app:l8DexDesugarLibDebug
+> Task :dep-newpipe:checkDebugDuplicateClasses
+> Task :dep-newpipe:desugarDebugFileDependencies
+> Task :dep-newpipe:mergeDebugJavaResource
+> Task :dep-newpipe:mergeLibDexDebug
+> Task :dep-newpipe:mergeExtDexDebug
+> Task :dep-newpipe:dexBuilderDebug
+> Task :dep-newpipe:mergeDebugJniLibFolders
+> Task :dep-newpipe:mergeProjectDexDebug
+> Task :dep-newpipe:mergeDebugNativeLibs NO-SOURCE
+> Task :dep-newpipe:stripDebugDebugSymbols NO-SOURCE
+> Task :dep-newpipe:validateSigningDebug
+> Task :dep-newpipe:writeDebugAppMetadata
+> Task :dep-newpipe:writeDebugSigningConfigVersions
+> Task :dep-steady:preBuild UP-TO-DATE
+> Task :dep-steady:preDebugBuild UP-TO-DATE
+> Task :dep-steady:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :dep-steady:javaPreCompileDebug
+> Task :dep-steady:checkDebugAarMetadata
+> Task :dep-steady:generateDebugResValues
+> Task :dep-steady:mapDebugSourceSetPaths
+> Task :dep-steady:generateDebugResources
+> Task :dep-steady:mergeDebugResources
+> Task :dep-steady:packageDebugResources
+> Task :dep-steady:parseDebugLocalResources
+> Task :dep-steady:createDebugCompatibleScreenManifests
+> Task :dep-steady:extractDeepLinksDebug
+> Task :dep-steady:processDebugMainManifest
+> Task :dep-steady:processDebugManifest
+> Task :dep-steady:mergeDebugShaders
+> Task :dep-steady:compileDebugShaders NO-SOURCE
+> Task :dep-steady:generateDebugAssets UP-TO-DATE
+> Task :dep-steady:mergeDebugAssets
+> Task :dep-steady:compressDebugAssets
+> Task :dep-steady:processDebugJavaRes NO-SOURCE
+> Task :dep-steady:processDebugManifestForPackage
+> Task :dep-steady:mergeDebugJavaResource
+> Task :dep-steady:checkDebugDuplicateClasses
+> Task :dep-steady:desugarDebugFileDependencies
+> Task :dep-steady:mergeExtDexDebug
+> Task :dep-steady:mergeLibDexDebug
+> Task :dep-steady:mergeDebugJniLibFolders
+> Task :dep-steady:mergeDebugNativeLibs NO-SOURCE
+> Task :dep-steady:stripDebugDebugSymbols NO-SOURCE
+> Task :dep-steady:validateSigningDebug
+> Task :dep-steady:writeDebugAppMetadata
+> Task :dep-steady:writeDebugSigningConfigVersions
+> Task :dep-uhm:preBuild UP-TO-DATE
+> Task :dep-uhm:preDebugBuild UP-TO-DATE
+> Task :dep-uhm:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :dep-uhm:javaPreCompileDebug
+> Task :dep-uhm:checkDebugAarMetadata
+> Task :dep-steady:processDebugResources
+> Task :dep-steady:compileDebugJavaWithJavac
+> Task :dep-steady:dexBuilderDebug
+> Task :dep-uhm:generateDebugResValues
+> Task :dep-steady:mergeProjectDexDebug
+> Task :dep-uhm:mapDebugSourceSetPaths
+> Task :dep-uhm:generateDebugResources
+> Task :dep-uhm:mergeDebugResources
+> Task :dep-uhm:packageDebugResources
+> Task :dep-steady:packageDebug
+> Task :dep-uhm:parseDebugLocalResources
+> Task :dep-steady:createDebugApkListingFileRedirect
+> Task :dep-steady:assembleDebug
+> Task :dep-uhm:createDebugCompatibleScreenManifests
+> Task :dep-uhm:extractDeepLinksDebug
+> Task :dep-uhm:processDebugMainManifest
+> Task :dep-uhm:processDebugManifest
+> Task :dep-uhm:processDebugManifestForPackage
+> Task :dep-uhm:mergeDebugShaders
+> Task :dep-uhm:compileDebugShaders NO-SOURCE
+> Task :dep-uhm:generateDebugAssets UP-TO-DATE
+> Task :dep-uhm:mergeDebugAssets
+> Task :dep-uhm:compressDebugAssets
+> Task :dep-uhm:processDebugJavaRes NO-SOURCE
+> Task :dep-uhm:mergeDebugJavaResource
+> Task :dep-uhm:checkDebugDuplicateClasses
+> Task :dep-uhm:desugarDebugFileDependencies
+> Task :dep-uhm:processDebugResources
+> Task :dep-uhm:compileDebugJavaWithJavac
+> Task :dep-uhm:mergeLibDexDebug
+> Task :dep-uhm:mergeExtDexDebug
+> Task :dep-uhm:dexBuilderDebug
+> Task :dep-uhm:mergeDebugJniLibFolders
+> Task :dep-uhm:mergeProjectDexDebug
+> Task :dep-uhm:validateSigningDebug
+> Task :dep-uhm:writeDebugAppMetadata
+> Task :dep-uhm:writeDebugSigningConfigVersions
+> Task :dep-voice:preBuild UP-TO-DATE
+> Task :dep-voice:preDebugBuild UP-TO-DATE
+> Task :dep-voice:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :dep-voice:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :dep-voice:generateDebugBuildConfig
+> Task :dep-voice:checkDebugAarMetadata FAILED
+> Task :dep-uhm:mergeDebugNativeLibs
+> Task :dep-newpipe:l8DexDesugarLibDebug
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/java/im/manus/universalhost/VoiceForegroundService.kt:49:62 'fun stopForeground(p0: Boolean): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/java/im/manus/universalhost/VoiceForegroundService.kt:76:31 'constructor(p0: Context!): Notification.Builder' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/AppImagesActivity.kt:77:27 'fun queryIntentActivities(p0: Intent, p1: Int): (Mutable)List<ResolveInfo!>' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:130:30 'static field EXTRA_SHORTCUT_INTENT: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:131:30 'static field EXTRA_SHORTCUT_NAME: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:136:36 'static field EXTRA_SHORTCUT_ICON: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:139:24 'static field EXTRA_SHORTCUT_ICON_RESOURCE: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:151:30 'static field EXTRA_SHORTCUT_INTENT: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:152:30 'static field EXTRA_SHORTCUT_NAME: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/BrowserShortcutPickerActivity.kt:154:24 'static field EXTRA_SHORTCUT_ICON_RESOURCE: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/DiagnosticsCollector.kt:30:44 'fun getPackageInfo(p0: String, p1: Int): PackageInfo!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/MainActivity.kt:152:61 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:107:60 'static field SOFT_INPUT_ADJUST_RESIZE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:116:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:117:52 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:824:20 'fun getApplicationInfo(p0: String, p1: Int): ApplicationInfo' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleSettingsActivity.kt:839:27 'fun queryIntentActivities(p0: Intent, p1: Int): (Mutable)List<ResolveInfo!>' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleUpdater.kt:279:26 'fun getPackageInfo(p0: String, p1: Int): PackageInfo!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/Universal-application/Universal-application/app/src/main/kotlin/im/manus/universalhost/ModuleWakeActivity.kt:60:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':dep-voice:checkDebugAarMetadata'.
+> Could not resolve all files for configuration ':dep-voice:debugRuntimeClasspath'.
+   > Failed to transform sherpa-onnx.aar to match attributes {artifactType=android-aar-metadata, org.gradle.category=library}.
+      > Execution failed for JetifyTransform: /home/runner/work/Universal-application/Universal-application/dep-voice/libs/sherpa-onnx.aar.
+         > Transform's input file does not exist: /home/runner/work/Universal-application/Universal-application/dep-voice/libs/sherpa-onnx.aar. (See https://issuetracker.google.com/issues/158753935)
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 50s
+184 actionable tasks: 184 executed
