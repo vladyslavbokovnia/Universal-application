@@ -1,0 +1,54 @@
+name: Apply host toast (one time)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/apply-host-toast.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: gradle
+      - name: Convert, build, commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 ci/host_toast.py
+          base64 -d ci/debug.keystore.b64 > ci/debug.keystore
+          mkdir -p dep-gigaam/libs dep-voice/libs
+          curl -fL --retry 3 -o dep-gigaam/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.39/sherpa-onnx-static-link-onnxruntime-1.12.39.aar"
+          v="$(cat dep-voice/SHERPA_VERSION)"
+          curl -fL --retry 3 -o dep-voice/libs/sherpa-onnx.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${v}/sherpa-onnx-static-link-onnxruntime-${v}.aar"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          ANDROID_JAR="$(find "$ANDROID_SDK_ROOT/platforms" -name android.jar | sort | tail -n 1)"
+          CP="app/build/tmp/kotlin-classes/debug:app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes:app/build/intermediates/javac/debug/classes"
+          for f in $(git diff --name-only -- modules); do
+            mkdir -p /tmp/classes
+            javac -encoding UTF-8 -source 8 -target 8 -d /tmp/classes -cp "$ANDROID_JAR:$CP" "$f"
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u -- modules app/src
+          git rm -q ci/host_toast.py
+          git commit -m "Прозрачные уведомления хоста и модулей"
+          git checkout -- . || true
+          git pull --rebase origin main
+          git push origin HEAD:main
+          gh workflow run android.yml --ref main
