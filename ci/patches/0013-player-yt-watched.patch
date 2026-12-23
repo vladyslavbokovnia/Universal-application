@@ -1,0 +1,199 @@
+diff --git a/modules/AudioPlayer.java b/modules/AudioPlayer.java
+--- a/modules/AudioPlayer.java
++++ b/modules/AudioPlayer.java
+@@ -192,5 +192,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+ 
+     @Override public String getName() { return "Аудиоплеер"; }
+-    @Override public int getVersion() { return 31; }
++    @Override public int getVersion() { return 32; }
+     @Override public String getDescription() {
+         return "Аудиоплеер и пульт: песни с устройства, управление другим плеером, геймпад, гарнитура, стик-циферблат по треку; "
+@@ -221,4 +221,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         h = new Handler(Looper.getMainLooper());
+         svc = (context instanceof AccessibilityService) ? (AccessibilityService) context : null;
++        h.postDelayed(fbTick, FB_STEP * 1000L);
+         if (!remoteAny()) ensureSession();   // свой плеер всегда главный: гарнитура и системные клавиши идут сюда сразу
+         loadTracks();
+@@ -231,4 +232,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+ 
+     @Override public void stop() {
++        if (h != null) h.removeCallbacks(fbTick);
+         try { if (appCtx != null) YtAudioQueue.get(appCtx).unwatchNet(); } catch (Throwable t) { }
+         try { if (System.getProperties().get(LIVE_KEY) == this) System.getProperties().remove(LIVE_KEY); } catch (Throwable t) { }
+@@ -384,4 +386,160 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+     }
+ 
++    // ---------------------------------------------------------- отметка «просмотрено» на YouTube
++
++    private static final int FB_STEP = 5, FB_MIN = 30;
++    private final java.util.HashMap<String, Integer> fbSec = new java.util.HashMap<String, Integer>();
++    private boolean fbBusy;
++    private long fbNextTry;
++
++    private final Runnable fbTick = new Runnable() {
++        @Override public void run() {
++            if (dead || h == null) return;
++            try { fbCount(); fbFlush(false); } catch (Throwable t) { }
++            h.postDelayed(this, FB_STEP * 1000L);
++        }
++    };
++
++    /** Считает, сколько секунд реально играл ролик со ссылкой; с FB_MIN секунд он встаёт в очередь отправки. */
++    private void fbCount() {
++        SharedPreferences p = prefs();
++        if (p == null || !p.getBoolean("yt_fb", true)) return;
++        Track t = null;
++        if (videoVv != null && videoVv.isPlaying()) t = videoTr;
++        else if (mp != null && prepared && mp.isPlaying() && cur >= 0 && cur < tracks.size()) t = tracks.get(cur);
++        if (t == null || t.path == null) return;
++        String url = readLinkFile(t.path);
++        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:v=|youtu\\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})").matcher(url);
++        if (!url.contains("youtu") || !m.find()) return;
++        String id = m.group(1);
++        Integer old = fbSec.get(id);
++        int sec = (old == null ? 0 : old.intValue()) + FB_STEP;
++        fbSec.put(id, sec);
++        if (sec < FB_MIN) return;
++        java.util.LinkedHashMap<String, Integer> q = fbLoad();
++        Integer was = q.get(id);
++        q.put(id, Math.max(sec, was == null ? 0 : was.intValue()));
++        fbSave(q);
++    }
++
++    private java.util.LinkedHashMap<String, Integer> fbLoad() {
++        java.util.LinkedHashMap<String, Integer> q = new java.util.LinkedHashMap<String, Integer>();
++        SharedPreferences p = prefs();
++        if (p == null) return q;
++        for (String line : p.getString("yt_fb_q", "").split("\n")) {
++            String[] e = line.split(" ");
++            if (e.length == 2) try { q.put(e[0], Integer.valueOf(e[1])); } catch (Throwable t) { }
++        }
++        return q;
++    }
++
++    private void fbSave(java.util.Map<String, Integer> q) {
++        SharedPreferences p = prefs();
++        if (p == null) return;
++        StringBuilder b = new StringBuilder();
++        int skip = q.size() - 300;
++        for (Map.Entry<String, Integer> e : q.entrySet()) {
++            if (skip-- > 0) continue;
++            b.append(e.getKey()).append(' ').append(e.getValue()).append('\n');
++        }
++        p.edit().putString("yt_fb_q", b.toString()).apply();
++    }
++
++    private int fbProfile() {
++        SharedPreferences p = prefs();
++        return p == null ? 1 : Math.max(1, Math.min(6, p.getInt("yt_fb_profile", 1)));
++    }
++
++    /** Cookies профиля браузера (профиль 1 — обычные, 2–6 — отдельные «ub_accN»). */
++    private String fbCookies(int profile) throws Exception {
++        Object cm = android.webkit.CookieManager.getInstance();
++        if (profile > 1) {
++            Class<?> c = Class.forName("androidx.webkit.ProfileStore", true, appCtx.getClassLoader());
++            Object store = c.getMethod("getInstance").invoke(null);
++            Object pr = c.getMethod("getOrCreateProfile", String.class).invoke(store, "ub_acc" + (profile - 1));
++            cm = Class.forName("androidx.webkit.Profile", true, appCtx.getClassLoader()).getMethod("getCookieManager").invoke(pr);
++        }
++        return ((android.webkit.CookieManager) cm).getCookie("https://www.youtube.com");
++    }
++
++    private void fbFlush(final boolean manual) {
++        if (fbBusy || (!manual && SystemClock.elapsedRealtime() < fbNextTry)) return;
++        final java.util.LinkedHashMap<String, Integer> q = fbLoad();
++        if (q.isEmpty()) { if (manual) toast("Отправлять нечего"); return; }
++        android.net.ConnectivityManager net = (android.net.ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
++        android.net.NetworkInfo ni = net == null ? null : net.getActiveNetworkInfo();
++        SharedPreferences p = prefs();
++        boolean wifiOnly = p != null && p.getBoolean("wifi_only", false);
++        if (ni == null || !ni.isConnected() || (wifiOnly && net.isActiveNetworkMetered())) {
++            if (manual) toast("Нет подходящей сети, в очереди: " + q.size());
++            return;
++        }
++        fbNextTry = SystemClock.elapsedRealtime() + 60000L;
++        final String cookies;
++        try { cookies = fbCookies(fbProfile()); }
++        catch (Throwable t) { if (manual) toast("Профиль недоступен: " + t); return; }
++        if (cookies == null || !cookies.contains("SAPISID")) {
++            if (manual) toast("В этом профиле нет входа в YouTube");
++            return;
++        }
++        fbBusy = true;
++        new Thread(new Runnable() {
++            @Override public void run() {
++                final ArrayList<String> done = new ArrayList<String>();
++                String err = "";
++                for (Map.Entry<String, Integer> e : q.entrySet()) {
++                    try { fbSend(e.getKey(), e.getValue().intValue(), cookies); done.add(e.getKey()); }
++                    catch (Throwable t) { err = String.valueOf(t.getMessage()); }
++                }
++                final String error = err;
++                h.post(new Runnable() {
++                    @Override public void run() {
++                        java.util.LinkedHashMap<String, Integer> now = fbLoad();
++                        for (String id : done) if (q.get(id).equals(now.get(id))) now.remove(id);
++                        fbSave(now);
++                        fbBusy = false;
++                        if (manual) toast("Отправлено: " + done.size() + (error.length() > 0 ? ", ошибка: " + error : ""));
++                    }
++                });
++            }
++        }).start();
++    }
++
++    private static String fbGet(String url, String cookies) throws Exception {
++        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
++        c.setConnectTimeout(15000);
++        c.setReadTimeout(20000);
++        c.setRequestProperty("Cookie", cookies);
++        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36");
++        try {
++            int code = c.getResponseCode();
++            if (code >= 300) throw new Exception("ответ " + code);
++            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
++            java.io.InputStream in = c.getInputStream();
++            byte[] buf = new byte[16384];
++            for (int n; (n = in.read(buf)) > 0 && out.size() < 4000000; ) out.write(buf, 0, n);
++            return out.toString("UTF-8");
++        } finally { c.disconnect(); }
++    }
++
++    /** Тот же приём, что yt-dlp --mark-watched: два служебных запроса статистики со страницы ролика. */
++    private static void fbSend(String id, int sec, String cookies) throws Exception {
++        String page = fbGet("https://www.youtube.com/watch?v=" + id, cookies);
++        String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
++        java.util.Random r = new java.util.Random();
++        StringBuilder cpn = new StringBuilder();
++        for (int i = 0; i < 16; i++) cpn.append(abc.charAt(r.nextInt(64)));
++        java.util.regex.Matcher lm = java.util.regex.Pattern.compile("\"lengthSeconds\":\"(\\d+)\"").matcher(page);
++        if (lm.find()) sec = Math.min(sec, Integer.parseInt(lm.group(1)));
++        for (String key : new String[]{"videostatsPlaybackUrl", "videostatsWatchtimeUrl"}) {
++            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"" + key + "\":\\{\"baseUrl\":\"([^\"]+)\"").matcher(page);
++            if (!m.find()) throw new Exception("нет адреса статистики");
++            String u = m.group(1).replace("\\u0026", "&").replace("//s.youtube.com", "//www.youtube.com")
++                    + "&ver=2&cpn=" + cpn + "&cmt=" + sec;
++            if (key.equals("videostatsWatchtimeUrl")) u += "&st=0&et=" + sec;
++            fbGet(u, cookies);
++        }
++    }
++
+     // ---------------------------------------------------------- автоудаление прослушанного
+ 
+@@ -3034,4 +3192,9 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+         r.add(SettingItem.slider("trash_days", "🗑 Хранить удалённые (дней)",
+                 "Файлы из списка «Удалённые» через столько дней удаляются насовсем (от 1 до 7). Очистка идёт при открытии плеера", 1, 7, 1, 7));
++        r.add(SettingItem.toggle("yt_fb", "📤 YouTube: отмечать просмотренное",
++                "Ролик слушали или смотрели от 30 секунд: при сети он попадает в историю YouTube", true));
++        r.add(SettingItem.slider("yt_fb_profile", "👤 Профиль браузера для отметок",
++                "Номер профиля (1 — основной), в котором выполнен вход в YouTube", 1, 6, 1, 1));
++        r.add(SettingItem.action("yt_fb_send", "📤 Отправить сейчас, в очереди: " + fbLoad().size(), ""));
+         r.add(SettingItem.section("🎧 Загрузка YouTube"));
+         r.add(SettingItem.toggle("auto_mode", "🤖 Загружать автоматически",
+@@ -3102,4 +3265,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+     @Override public void onSettingChanged(String key) {
+         if (ytSettingChanged(key)) return;
++        if ("yt_fb_send".equals(key)) { fbFlush(true); return; }
+         if ("pin".equals(key)) {
+             try { im.manus.universalhost.ModuleShortcuts.pin(appCtx, this); }
