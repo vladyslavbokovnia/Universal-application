@@ -2115,7 +2115,6 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         private void updateHub(Tab t) {
             if (hub == null) return;
-            hub.setText("📁");
             updateHubRings();
             hub.setContentDescription("Вкладки: открыто " + tabs.size() + ", сейчас " + (tabs.indexOf(t) + 1)
                     + ". Долгое нажатие: кнопки управления");
@@ -2166,6 +2165,16 @@ public class Browser implements IPlugin, ISettingsProvider {
                     c.drawCircle(cx, cy, d / 2f - dp(3) - i * step, rp);
                 }
                 if (s.length() == 0) return;
+                if (s.startsWith("p:")) {       // свой нарисованный значок папки
+                    int n = Math.round((d - 2f * (rings == 0 ? 0f : dp(3) + rings * step)) * 0.7f);
+                    PathIconView v = new PathIconView(getContext(), s.substring(2), getCurrentTextColor(), true);
+                    v.layout(0, 0, n, n);
+                    c.save();
+                    c.translate(cx - n / 2f, cy - n / 2f);
+                    v.draw(c);
+                    c.restore();
+                    return;
+                }
                 float inner = d - 2f * (rings == 0 ? 0f : (dp(3) + rings * step));
                 tp.setColor(getCurrentTextColor());
                 tp.setTextSize(100f);
@@ -2952,6 +2961,26 @@ public class Browser implements IPlugin, ISettingsProvider {
             if (!(hub instanceof HubView)) return;
             Group g = tabsPanel && layer != null ? openGroup : (cur != null && cur.group != 0 ? groupById(cur.group) : null);
             ((HubView) hub).setRings(groupDepth(g));
+            showFolderIcon(g != null && g.icon != null && g.icon.length() > 0 ? g.icon : "📁");
+        }
+
+        private String folderIcon;
+
+        /** На кнопках вкладок значок, назначенный папке; если не назначен, обычная папка. Нарисованный значок ("p:") рисуется по контуру. */
+        private void showFolderIcon(String ic) {
+            if (ic.equals(folderIcon)) return;
+            folderIcon = ic;
+            hub.setText(ic);
+            hub.invalidate();
+            if (!ic.startsWith("p:")) { btnTabs.setText(ic); return; }
+            int n = dp(24);
+            android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+            PathIconView v = new PathIconView(act, ic.substring(2), 0xFFFFFFFF, true);
+            v.layout(0, 0, n, n);
+            v.draw(new Canvas(bm));
+            android.text.SpannableString span = new android.text.SpannableString(" ");
+            span.setSpan(new android.text.style.ImageSpan(act, bm), 0, 1, 0);
+            btnTabs.setText(span);
         }
 
         private Group groupById(int id) {
