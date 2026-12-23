@@ -426,7 +426,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 "Принимать команды от других приложений, например Micro Gesture: ярлыки «Браузер» в списке ярлыков приложения, ссылки universal://browser/next_tab и broadcast im.manus.universalhost.BROWSER_COMMAND с параметром cmd. Команды: next_tab, prev_tab, tabs, new_tab, close_tab, back, reload, scroll_down, scroll_up, scroll_top, scroll_bottom, hub, fullscreen, close_layer, page:xxx", true));
         l.add(SettingItem.toggle("restore_tabs", "♻ Восстанавливать вкладки", "При следующем открытии вернуть вкладки, которые были открыты", true));
         l.add(SettingItem.choice("restore_mode", "💾 Страницы после перезапуска",
-                "Как вернуть вкладки после перезапуска приложения или смерти процесса. Состояние и кэш: история и место на странице, загрузка из кэша WebView. Снимок MHTML: вся страница одним файлом, открывается без сети, но это статичный снимок без скриптов; ↻ открывает живую страницу",
+                "Как вернуть вкладки после перезапуска приложения или смерти процесса. Состояние и кэш: история и место на странице, загрузка из кэша WebView. Снимок MHTML: сначала кэш WebView, а если страницы там нет, сохранённый файл; открывается без сети, но это статичный снимок без скриптов; ↻ открывает живую страницу",
                 java.util.Arrays.asList("Состояние и кэш WebView", "Снимок MHTML (saveWebArchive)", "Выключено"), 0));
         l.add(SettingItem.toggle("keep_screen_on", "💡 Не гасить экран", "Пока открыт браузер", false));
         l.add(SettingItem.toggle("fullscreen", "⛶ Полноэкранный режим",
@@ -3815,21 +3815,12 @@ public class Browser implements IPlugin, ISettingsProvider {
             int rm = restoreMode();
             if (t.saved == null && t.diskState && rm != 2) {
                 t.diskState = false;
-                if (rm == 1) {
-                    File mf = snapFile(t);
-                    if (mf.exists() && t.url != null && (t.url.startsWith("http://") || t.url.startsWith("https://"))) {
-                        t.snapUrl = t.url;          // адрес вкладки остаётся адресом оригинала, показывается файл
-                        s.setAllowFileAccess(true);     // только на время загрузки снимка, в onPageFinished снова выключается
-                        w.loadUrl(Uri.fromFile(mf).toString());
-                        return;
-                    }
-                } else {
-                    t.saved = loadTabState(t);
-                    t.cacheOnce = t.saved != null;       // страница из прошлого запуска: сначала берём её из кэша, без трафика
-                }
+                t.saved = loadTabState(t);
+                t.cacheOnce = rm == 1 || t.saved != null;       // страница из прошлого запуска: сначала берём её из кэша, без трафика
             }
+            // режим снимка: только кэш, при промахе onReceivedError открывает MHTML; иначе кэш, а при промахе сеть
+            if (t.cacheOnce) s.setCacheMode(rm == 1 ? WebSettings.LOAD_CACHE_ONLY : WebSettings.LOAD_CACHE_ELSE_NETWORK);
             if (t.saved != null) {
-                if (t.cacheOnce) s.setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
                 WebBackForwardList l = w.restoreState(t.saved);
                 t.saved = null;
                 if (l != null) return;
@@ -3906,6 +3897,25 @@ public class Browser implements IPlugin, ISettingsProvider {
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
                 if (!isSnap(t, url)) t.url = url;
                 if (t == cur) refreshUi();
+            }
+
+            @Override public void onReceivedError(final WebView v, android.webkit.WebResourceRequest req, android.webkit.WebResourceError err) {
+                if (!t.cacheOnce || restoreMode() != 1 || !req.isForMainFrame()) return;
+                t.cacheOnce = false;            // в кэше WebView страницы нет
+                v.post(new Runnable() {
+                    @Override public void run() {
+                        if (closed || t.wv != v) return;
+                        v.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+                        File mf = snapFile(t);
+                        if (mf.exists() && t.url != null && (t.url.startsWith("http://") || t.url.startsWith("https://"))) {
+                            t.snapUrl = t.url;          // адрес вкладки остаётся адресом оригинала, показывается файл
+                            v.getSettings().setAllowFileAccess(true);     // только на время загрузки снимка
+                            v.loadUrl(Uri.fromFile(mf).toString());
+                        } else {
+                            v.reload();                 // снимка нет: берём из сети
+                        }
+                    }
+                });
             }
 
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
