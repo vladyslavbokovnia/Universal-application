@@ -106,7 +106,20 @@ class MainActivity : Activity() {
         btnDiag.setOnLongClickListener { copyDiagnostics(true); true }
         updBox.addView(btnDiag, LinearLayout.LayoutParams(dp(56), dp(56)))
         bar.addView(updBox, LinearLayout.LayoutParams(-2, dp(56)))
+        val toastPanel = HostToast.settingsPanel(this)
+        toastPanel.visibility = View.GONE
+        val toastButton = android.widget.TextView(this)
+        toastButton.text = "💬"
+        toastButton.textSize = 20f
+        toastButton.gravity = Gravity.CENTER
+        toastButton.alpha = 0.6f
+        toastButton.contentDescription = "Настройки уведомлений"
+        toastButton.setOnClickListener {
+            toastPanel.visibility = if (toastPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        updBox.addView(toastButton, LinearLayout.LayoutParams(dp(48), dp(56)))
         root.addView(bar, LinearLayout.LayoutParams(-1, dp(56)))
+        root.addView(toastPanel, LinearLayout.LayoutParams(-1, dp(56)))
 
         scroll = ScrollView(this)
         scroll.isVerticalScrollBarEnabled = false
@@ -191,7 +204,7 @@ class MainActivity : Activity() {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             cm.setPrimaryClip(android.content.ClipData.newPlainText("Название", name))
         } catch (t: Throwable) {
-            Toast.makeText(this, "Не удалось скопировать: $t", Toast.LENGTH_SHORT).show()
+            im.manus.universalhost.HostToast.show(this, "Не удалось скопировать: $t", Toast.LENGTH_SHORT)
         }
     }
 
@@ -251,7 +264,7 @@ class MainActivity : Activity() {
         if (checking) return
         if (!force && !ModuleUpdater.hostCheckDue(ctx)) return
         checking = true
-        if (force) Toast.makeText(this, "Проверяю обновления…", Toast.LENGTH_SHORT).show()
+        if (force) im.manus.universalhost.HostToast.show(this, "Проверяю обновления…", Toast.LENGTH_SHORT)
         Thread {
             val s = ModuleUpdater.checkAll(ctx)
             runOnUiThread {
@@ -262,7 +275,7 @@ class MainActivity : Activity() {
                     if (s.scripts != null) scriptsPending = s.scripts
                     applyStatus()
                 }
-                if (force) Toast.makeText(ctx, statusText(s), Toast.LENGTH_LONG).show()
+                if (force) im.manus.universalhost.HostToast.show(ctx, statusText(s), Toast.LENGTH_LONG)
             }
         }.start()
     }
@@ -270,16 +283,16 @@ class MainActivity : Activity() {
     /** Единая диагностика: один отчёт всех модулей в буфер обмена ([share] = ещё и меню «Отправить»). */
     private fun copyDiagnostics(share: Boolean) {
         val ctx = applicationContext
-        Toast.makeText(this, "Собираю диагностику…", Toast.LENGTH_SHORT).show()
+        im.manus.universalhost.HostToast.show(this, "Собираю диагностику…", Toast.LENGTH_SHORT)
         Thread {
             val text = DiagnosticsCollector.collect(ctx)
             runOnUiThread {
                 try {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("Диагностика", text))
-                    Toast.makeText(ctx, "Диагностика скопирована (" + text.length + " зн.)", Toast.LENGTH_LONG).show()
+                    im.manus.universalhost.HostToast.show(ctx, "Диагностика скопирована (" + text.length + " зн.)", Toast.LENGTH_LONG)
                 } catch (t: Throwable) {
-                    Toast.makeText(ctx, "Не удалось скопировать: $t", Toast.LENGTH_LONG).show()
+                    im.manus.universalhost.HostToast.show(ctx, "Не удалось скопировать: $t", Toast.LENGTH_LONG)
                 }
                 if (share) {
                     try {
@@ -310,7 +323,7 @@ class MainActivity : Activity() {
         if (busyMods) return
         busyMods = true
         applyStatus()
-        Toast.makeText(this, "Обновляю модули…", Toast.LENGTH_SHORT).show()
+        im.manus.universalhost.HostToast.show(this, "Обновляю модули…", Toast.LENGTH_SHORT)
         val ctx = applicationContext
         Thread {
             val r = ModuleUpdater.run(ctx)
@@ -325,7 +338,7 @@ class MainActivity : Activity() {
                         render()
                     }
                 }
-                Toast.makeText(ctx, ModuleUpdater.summary(r), Toast.LENGTH_LONG).show()
+                im.manus.universalhost.HostToast.show(ctx, ModuleUpdater.summary(r), Toast.LENGTH_LONG)
             }
         }.start()
     }
@@ -335,7 +348,7 @@ class MainActivity : Activity() {
         if (busyScripts) return
         busyScripts = true
         applyStatus()
-        Toast.makeText(this, "Обновляю скрипты…", Toast.LENGTH_SHORT).show()
+        im.manus.universalhost.HostToast.show(this, "Обновляю скрипты…", Toast.LENGTH_SHORT)
         val ctx = applicationContext
         Thread {
             val r = try {
@@ -353,7 +366,7 @@ class MainActivity : Activity() {
                     applyStatus()
                 }
                 val text = if (r != null) ScriptUpdater.summary(r) else "Не удалось обновить скрипты"
-                Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
+                im.manus.universalhost.HostToast.show(ctx, text, Toast.LENGTH_LONG)
             }
         }.start()
     }
@@ -363,14 +376,14 @@ class MainActivity : Activity() {
         if (busyApk) return
         busyApk = true
         applyStatus()
-        Toast.makeText(this, "Скачиваю приложение…", Toast.LENGTH_SHORT).show()
+        im.manus.universalhost.HostToast.show(this, "Скачиваю приложение…", Toast.LENGTH_SHORT)
         val ctx = applicationContext
         Thread {
             val err = ModuleUpdater.updateApp(ctx)
             runOnUiThread {
                 busyApk = false
                 if (!isFinishing && !isDestroyed) applyStatus()
-                if (err != null) Toast.makeText(ctx, "Не удалось обновить приложение: $err", Toast.LENGTH_LONG).show()
+                if (err != null) im.manus.universalhost.HostToast.show(ctx, "Не удалось обновить приложение: $err", Toast.LENGTH_LONG)
             }
         }.start()
     }

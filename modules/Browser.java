@@ -521,7 +521,7 @@ public class Browser implements IPlugin, ISettingsProvider {
         final Handler h = main;
         if (c == null || h == null) return;
         h.post(new Runnable() {
-            @Override public void run() { Toast.makeText(c, text, Toast.LENGTH_LONG).show(); }
+            @Override public void run() { im.manus.universalhost.HostToast.show(c, text, Toast.LENGTH_LONG); }
         });
     }
 
@@ -5491,7 +5491,7 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         private int dp(int v) { return Math.round(v * density); }
 
-        private void toast(String s) { Toast.makeText(act, s, Toast.LENGTH_LONG).show(); }
+        private void toast(String s) { im.manus.universalhost.HostToast.show(act, s, Toast.LENGTH_LONG); }
 
         private String profileName(int idx) {
             int i = Math.max(0, Math.min(PROFILES - 1, idx));

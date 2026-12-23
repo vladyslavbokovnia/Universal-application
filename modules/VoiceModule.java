@@ -471,12 +471,12 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         ClipboardManager clipboard = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
         ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) {
-            Toast.makeText(c, "Буфер обмена пуст.", Toast.LENGTH_SHORT).show();
+            im.manus.universalhost.HostToast.show(c, "Буфер обмена пуст.", Toast.LENGTH_SHORT);
             return;
         }
         CharSequence value = clip.getItemAt(0).coerceToText(c);
         if (value == null || value.toString().trim().isEmpty()) {
-            Toast.makeText(c, "В буфере нет текста.", Toast.LENGTH_SHORT).show();
+            im.manus.universalhost.HostToast.show(c, "В буфере нет текста.", Toast.LENGTH_SHORT);
             return;
         }
         invoke(engine, "attachText", new Class<?>[]{String.class}, value.toString());
@@ -806,7 +806,7 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             "-o ~/.local/bin/voice-relay.py && python3 ~/.local/bin/voice-relay.py";
         ClipboardManager clipboard = (ClipboardManager) copyContext.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("voice-relay", command));
-        Toast.makeText(copyContext, "Команда скопирована. Вставьте её в терминале omalauncher.", Toast.LENGTH_LONG).show();
+        im.manus.universalhost.HostToast.show(copyContext, "Команда скопирована. Вставьте её в терминале omalauncher.", Toast.LENGTH_LONG);
     }
 
     private void invoke(Object target, String name, Class<?>[] types, Object... args) {
@@ -851,11 +851,11 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
             Context c = service != null ? service : activity;
             if (c != null) {
                 Deps.updateAsync(c, "voice");
-                Toast.makeText(c, "Обновляю dep-voice. После ✅🧩 полностью перезапустите приложение.", Toast.LENGTH_LONG).show();
+                im.manus.universalhost.HostToast.show(c, "Обновляю dep-voice. После ✅🧩 полностью перезапустите приложение.", Toast.LENGTH_LONG);
             }
         }
-        if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Parakeet.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadParakeet", new Class<?>[0]); });
-        if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) Toast.makeText(c, "Загружается офлайн-модель Supertonic.", Toast.LENGTH_LONG).show(); invoke(engine, "downloadSupertonic", new Class<?>[0]); });
+        if ("downloadParakeet".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) im.manus.universalhost.HostToast.show(c, "Загружается офлайн-модель Parakeet.", Toast.LENGTH_LONG); invoke(engine, "downloadParakeet", new Class<?>[0]); });
+        if ("downloadSupertonic".equals(key)) loadEngineForSettings(() -> { Context c = service != null ? service : activity; if (c != null) im.manus.universalhost.HostToast.show(c, "Загружается офлайн-модель Supertonic.", Toast.LENGTH_LONG); invoke(engine, "downloadSupertonic", new Class<?>[0]); });
         if ("deleteModels".equals(key)) loadEngineForSettings(() -> {
             invoke(engine, "deleteParakeet", new Class<?>[0]);
             invoke(engine, "deleteSupertonic", new Class<?>[0]);

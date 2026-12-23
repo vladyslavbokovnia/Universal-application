@@ -104,7 +104,7 @@ class AppImagesActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(i, REQ_IMAGE)
         } catch (e: Exception) {
-            Toast.makeText(this, "Не найдено приложение для выбора картинки", Toast.LENGTH_LONG).show()
+            im.manus.universalhost.HostToast.show(this, "Не найдено приложение для выбора картинки", Toast.LENGTH_LONG)
         }
     }
 
@@ -118,7 +118,7 @@ class AppImagesActivity : Activity() {
         if (ModuleStorage.saveImage(this, module, entryKey(pkg), uri)) {
             notifyModule()
         } else {
-            Toast.makeText(this, "Не удалось прочитать картинку", Toast.LENGTH_LONG).show()
+            im.manus.universalhost.HostToast.show(this, "Не удалось прочитать картинку", Toast.LENGTH_LONG)
         }
         adapter.notifyDataSetChanged()
     }

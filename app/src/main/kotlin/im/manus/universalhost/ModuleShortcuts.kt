@@ -30,13 +30,13 @@ object ModuleShortcuts {
     @JvmStatic
     fun pin(context: Context, plugin: IPlugin) {
         if (Build.VERSION.SDK_INT < 26) {
-            Toast.makeText(context, "Нужно Android 8+", Toast.LENGTH_SHORT).show()
+            im.manus.universalhost.HostToast.show(context, "Нужно Android 8+", Toast.LENGTH_SHORT)
             return
         }
         try {
             val sm = context.getSystemService(ShortcutManager::class.java) ?: return
             if (!sm.isRequestPinShortcutSupported) {
-                Toast.makeText(context, "Лаунчер не умеет ярлыки", Toast.LENGTH_SHORT).show()
+                im.manus.universalhost.HostToast.show(context, "Лаунчер не умеет ярлыки", Toast.LENGTH_SHORT)
                 return
             }
             val intent = Intent(context, ModuleSettingsActivity::class.java).apply {
@@ -56,7 +56,7 @@ object ModuleShortcuts {
                 .build()
             sm.requestPinShortcut(info, null)
         } catch (t: Throwable) {
-            try { Toast.makeText(context, "Не получилось", Toast.LENGTH_SHORT).show() } catch (x: Throwable) { }
+            try { im.manus.universalhost.HostToast.show(context, "Не получилось", Toast.LENGTH_SHORT) } catch (x: Throwable) { }
         }
     }
 

@@ -176,7 +176,7 @@ public class RecentAppsPanelModule implements IPlugin, ISettingsProvider {
             registerReceivers();
             refresh(true);
         } catch (Throwable t) {
-            Toast.makeText(ctx, "RecentAppsPanel: не удалось запустить панель", Toast.LENGTH_LONG).show();
+            im.manus.universalhost.HostToast.show(ctx, "RecentAppsPanel: не удалось запустить панель", Toast.LENGTH_LONG);
             stop();
         }
     }
@@ -860,7 +860,7 @@ public class RecentAppsPanelModule implements IPlugin, ISettingsProvider {
         if (entry.pkg.equals(ctx.getPackageName())) store.setHostOpened(System.currentTimeMillis());
         if (isModuleEntry(entry.pkg)) {
             if (!ModuleWindows.launch(ctx, moduleOf(entry.pkg))) {
-                Toast.makeText(ctx, "Не удалось открыть окно модуля", Toast.LENGTH_SHORT).show();
+                im.manus.universalhost.HostToast.show(ctx, "Не удалось открыть окно модуля", Toast.LENGTH_SHORT);
             }
         } else {
             Intent i = ctx.getPackageManager().getLaunchIntentForPackage(entry.pkg);
@@ -984,13 +984,13 @@ public class RecentAppsPanelModule implements IPlugin, ISettingsProvider {
                     String name = moduleOf(entry.pkg);
                     boolean ok;
                     try { ok = ModuleMemory.unload(ctx, name); } catch (Throwable t) { ok = false; }
-                    Toast.makeText(ctx, ok ? "⏏ " + name : "✕ " + name, Toast.LENGTH_SHORT).show();
+                    im.manus.universalhost.HostToast.show(ctx, ok ? "⏏ " + name : "✕ " + name, Toast.LENGTH_SHORT);
                 }
                 break;
             }
             case K_INFO: {
                 if (isModuleEntry(entry.pkg)) {
-                    Toast.makeText(ctx, "Окно модуля «" + moduleOf(entry.pkg) + "»", Toast.LENGTH_SHORT).show();
+                    im.manus.universalhost.HostToast.show(ctx, "Окно модуля «" + moduleOf(entry.pkg) + "»", Toast.LENGTH_SHORT);
                     break;
                 }
                 Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + entry.pkg));
@@ -1006,7 +1006,7 @@ public class RecentAppsPanelModule implements IPlugin, ISettingsProvider {
     private void showHiddenList() {
         final List<Entry> hidden = repo.hiddenEntries();
         if (hidden.isEmpty()) {
-            Toast.makeText(ctx, "Скрытых приложений нет", Toast.LENGTH_SHORT).show();
+            im.manus.universalhost.HostToast.show(ctx, "Скрытых приложений нет", Toast.LENGTH_SHORT);
             return;
         }
         dismissOverlay();

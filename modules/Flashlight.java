@@ -248,7 +248,7 @@ public class Flashlight implements IPlugin, ISettingsProvider, IMainViewProvider
     private void toast(final String msg) {
         if (main == null || ctx == null) return;
         main.post(new Runnable() {
-            @Override public void run() { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show(); }
+            @Override public void run() { im.manus.universalhost.HostToast.show(ctx, msg, Toast.LENGTH_LONG); }
         });
     }
 

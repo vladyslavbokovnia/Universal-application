@@ -53,7 +53,7 @@ object DiagnosticsCollector {
         val r = DiagnosticsUpload.upload(ctx, report)
         val line = if (r.ok) "✅ Отправлено на GitHub: " + r.message else "⚠️ На GitHub не отправлено: " + r.message
         try {
-            Handler(Looper.getMainLooper()).post { Toast.makeText(ctx, line, Toast.LENGTH_LONG).show() }
+            Handler(Looper.getMainLooper()).post { im.manus.universalhost.HostToast.show(ctx, line, Toast.LENGTH_LONG) }
         } catch (t: Throwable) { }
         return report + "\n" + line + "\n"
     }
@@ -72,7 +72,7 @@ object DiagnosticsCollector {
             try {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (t: Throwable) {
-                Toast.makeText(ctx, "Не удалось открыть браузер: $t", Toast.LENGTH_LONG).show()
+                im.manus.universalhost.HostToast.show(ctx, "Не удалось открыть браузер: $t", Toast.LENGTH_LONG)
             }
         }, 1500)
     }

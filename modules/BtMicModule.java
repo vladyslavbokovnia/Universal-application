@@ -454,7 +454,7 @@ public class BtMicModule implements IPlugin, ISettingsProvider {
         final Context c = svc;
         main.post(new Runnable() {
             @Override public void run() {
-                try { Toast.makeText(c, text, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) { }
+                try { im.manus.universalhost.HostToast.show(c, text, Toast.LENGTH_LONG); } catch (Throwable ignored) { }
             }
         });
     }

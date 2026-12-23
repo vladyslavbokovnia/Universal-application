@@ -118,7 +118,7 @@ class AccessibilityPickerActivity : Activity() {
                     .build()
                 sm.requestPinShortcut(info, null)
             } else {
-                Toast.makeText(this, "Лаунчер не умеет ярлыки", Toast.LENGTH_SHORT).show()
+                im.manus.universalhost.HostToast.show(this, "Лаунчер не умеет ярлыки", Toast.LENGTH_SHORT)
             }
         }
         finish()

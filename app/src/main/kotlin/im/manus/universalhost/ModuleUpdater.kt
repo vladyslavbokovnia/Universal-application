@@ -385,7 +385,7 @@ object ModuleUpdater {
                     apk.delete()
                     if (st != PackageInstaller.STATUS_SUCCESS) {
                         val msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "код $st"
-                        Toast.makeText(c.applicationContext, "Не установилось: $msg", Toast.LENGTH_LONG).show()
+                        im.manus.universalhost.HostToast.show(c.applicationContext, "Не установилось: $msg", Toast.LENGTH_LONG)
                     }
                 }
             }

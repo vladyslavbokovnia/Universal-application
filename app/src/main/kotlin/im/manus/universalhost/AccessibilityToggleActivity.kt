@@ -44,7 +44,11 @@ class AccessibilityToggleActivity : Activity() {
                     on -> "Включено: $name"
                     else -> "Выключено: $name"
                 }
-                Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
+                if (!on && service.className == CoreAccessibilityService::class.java.name) {
+                    Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
+                } else {
+                    HostToast.show(app, message, Toast.LENGTH_SHORT)
+                }
                 finish()
                 overridePendingTransition(0, 0)
             }

@@ -648,7 +648,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
         if (h == null || appCtx == null) return;
         h.post(new Runnable() {
             @Override public void run() {
-                try { Toast.makeText(appCtx, s, Toast.LENGTH_SHORT).show(); } catch (Throwable t) { }
+                try { im.manus.universalhost.HostToast.show(appCtx, s, Toast.LENGTH_SHORT); } catch (Throwable t) { }
             }
         });
     }

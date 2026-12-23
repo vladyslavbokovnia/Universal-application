@@ -281,7 +281,7 @@ public class LockScreenModule implements IPlugin, ISettingsProvider {
         final String t = text;
         main.post(new Runnable() {
             @Override public void run() {
-                try { Toast.makeText(c, t, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) { }
+                try { im.manus.universalhost.HostToast.show(c, t, Toast.LENGTH_LONG); } catch (Throwable ignored) { }
             }
         });
     }

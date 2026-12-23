@@ -35,7 +35,7 @@ class ModuleShareActivity : Activity() {
             }
         } catch (t: Throwable) { }
         if (!handled) {
-            try { Toast.makeText(this, "Нечем принять", Toast.LENGTH_SHORT).show() } catch (t: Throwable) { }
+            try { im.manus.universalhost.HostToast.show(this, "Нечем принять", Toast.LENGTH_SHORT) } catch (t: Throwable) { }
         }
         finish()
         overridePendingTransition(0, 0)

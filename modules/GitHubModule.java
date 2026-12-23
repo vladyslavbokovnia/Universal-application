@@ -350,7 +350,7 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
         final Context c = ctx;
         if (c == null || main == null) return;
         main.post(new Runnable() {
-            @Override public void run() { Toast.makeText(c, text, Toast.LENGTH_LONG).show(); }
+            @Override public void run() { im.manus.universalhost.HostToast.show(c, text, Toast.LENGTH_LONG); }
         });
     }
 }

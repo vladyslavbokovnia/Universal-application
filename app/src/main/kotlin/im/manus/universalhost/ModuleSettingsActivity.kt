@@ -804,7 +804,7 @@ class ModuleSettingsActivity : Activity() {
             }
             SettingItem.ACTION -> place(item, actionTile(item.title, item.summary, "") {
                 notifyModule(item.key)
-                Toast.makeText(this, "Готово", Toast.LENGTH_SHORT).show()
+                im.manus.universalhost.HostToast.show(this, "Готово", Toast.LENGTH_SHORT)
             }, 4)
         }
     }
@@ -1124,7 +1124,7 @@ class ModuleSettingsActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(i, REQ_IMAGE)
         } catch (e: Exception) {
-            Toast.makeText(this, "Не найдено приложение для выбора картинки", Toast.LENGTH_LONG).show()
+            im.manus.universalhost.HostToast.show(this, "Не найдено приложение для выбора картинки", Toast.LENGTH_LONG)
         }
     }
 
@@ -1139,7 +1139,7 @@ class ModuleSettingsActivity : Activity() {
             if (key == ModuleStorage.KEY_ICON) ModuleShortcuts.refresh(this, target)   // ярлык на рабочем столе тоже
             notifyModule(key)
         } else {
-            Toast.makeText(this, "Не удалось прочитать картинку", Toast.LENGTH_LONG).show()
+            im.manus.universalhost.HostToast.show(this, "Не удалось прочитать картинку", Toast.LENGTH_LONG)
         }
         build()
     }

@@ -2296,7 +2296,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private void toast(final String text) {
         final Context c = ctx;
         if (c == null || main == null) return;
-        main.post(new Runnable() { @Override public void run() { Toast.makeText(c, text, Toast.LENGTH_LONG).show(); } });
+        main.post(new Runnable() { @Override public void run() { im.manus.universalhost.HostToast.show(c, text, Toast.LENGTH_LONG); } });
     }
 
     // ------------------------------------------------------------------ настройки
@@ -2577,8 +2577,8 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                     try {
                         ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
                         cm.setPrimaryClip(ClipData.newPlainText("joysticks-arch", LINUX_INSTALL_CMD));
-                        Toast.makeText(getContext(), "Команда скопирована", Toast.LENGTH_SHORT).show();
-                    } catch (Throwable t) { Toast.makeText(getContext(), "Не удалось скопировать", Toast.LENGTH_SHORT).show(); }
+                        im.manus.universalhost.HostToast.show(getContext(), "Команда скопирована", Toast.LENGTH_SHORT);
+                    } catch (Throwable t) { im.manus.universalhost.HostToast.show(getContext(), "Не удалось скопировать", Toast.LENGTH_SHORT); }
                 }
             }), new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             addView(diagView(c));
@@ -2968,7 +2968,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                     @Override public void onClick(View v) {
                         startCapture(n, 4000);
                         refreshDiag();
-                        Toast.makeText(c, "Нажмите кнопку сейчас (4 с)", Toast.LENGTH_SHORT).show();
+                        im.manus.universalhost.HostToast.show(c, "Нажмите кнопку сейчас (4 с)", Toast.LENGTH_SHORT);
                     }
                 });
                 diagRows.add(r);
