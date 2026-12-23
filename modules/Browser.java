@@ -2961,7 +2961,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             if (!(hub instanceof HubView)) return;
             Group g = tabsPanel && layer != null ? openGroup : (cur != null && cur.group != 0 ? groupById(cur.group) : null);
             ((HubView) hub).setRings(groupDepth(g));
-            showFolderIcon(g != null && g.icon != null && g.icon.length() > 0 ? g.icon : "📁");
+            showFolderIcon(g == null ? "🏠" : g.icon != null && g.icon.length() > 0 ? g.icon : "📁");
         }
 
         private String folderIcon;
