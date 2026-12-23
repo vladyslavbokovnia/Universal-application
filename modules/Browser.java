@@ -425,8 +425,6 @@ public class Browser implements IPlugin, ISettingsProvider {
         l.add(SettingItem.toggle("external_commands", "🤲 Команды извне (жесты)",
                 "Принимать команды от других приложений, например Micro Gesture: ярлыки «Браузер» в списке ярлыков приложения, ссылки universal://browser/next_tab и broadcast im.manus.universalhost.BROWSER_COMMAND с параметром cmd. Команды: next_tab, prev_tab, tabs, new_tab, close_tab, back, reload, scroll_down, scroll_up, scroll_top, scroll_bottom, hub, fullscreen, close_layer, page:xxx", true));
         l.add(SettingItem.toggle("restore_tabs", "♻ Восстанавливать вкладки", "При следующем открытии вернуть вкладки, которые были открыты", true));
-        l.add(SettingItem.toggle("keep_alive", "🧠 Держать страницы в памяти",
-                "Закрытие окна браузера (назад, смахивание из недавних) не выгружает вкладки: при следующем открытии страницы те же, без перезагрузки. Рендерер вкладок не понижается в фоне, система реже его убивает", true));
         l.add(SettingItem.choice("restore_mode", "💾 Страницы после перезапуска",
                 "Как вернуть вкладки после перезапуска приложения или смерти процесса. Состояние и кэш: история и место на странице, загрузка из кэша WebView. Снимок MHTML: вся страница одним файлом, открывается без сети, но это статичный снимок без скриптов; ↻ открывает живую страницу",
                 java.util.Arrays.asList("Состояние и кэш WebView", "Снимок MHTML (saveWebArchive)", "Выключено"), 0));
@@ -1618,7 +1616,7 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         // ------------------------------------------------------------ удержание страниц в памяти при закрытии окна
 
-        boolean keepAlive() { return sp.getBoolean("keep_alive", true); }
+        boolean keepAlive() { return false; }       // удержание убрано: не помогало и занимало память
 
         boolean isDetached() { return detached && !closed; }
 
