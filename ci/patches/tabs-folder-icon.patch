@@ -1,0 +1,31 @@
+diff --git a/modules/Browser.java b/modules/Browser.java
+index 91d4e6c..63a9dce 100644
+--- a/modules/Browser.java
++++ b/modules/Browser.java
+@@ -1416,5 +1416,5 @@ public class Browser implements IPlugin, ISettingsProvider {
+                 }
+             });
+-            btnTabs = toolButton("1", "Вкладки", new View.OnClickListener() {
++            btnTabs = toolButton("📁", "Вкладки", new View.OnClickListener() {
+                 @Override public void onClick(View v) { openTabsRoot(); }
+             });
+@@ -2024,5 +2024,5 @@ public class Browser implements IPlugin, ISettingsProvider {
+             hub.setTypeface(hub.getTypeface(), android.graphics.Typeface.BOLD);
+             hub.setGravity(Gravity.CENTER);
+-            hub.setText("I");
++            hub.setText("📁");
+             hub.setBackground(null);      // фон и кольца задаёт HubView по уровню: верхний без фона, основной гладкий, глубже кольца
+             ((HubView) hub).setRings(0);
+@@ -2116,5 +2116,5 @@ public class Browser implements IPlugin, ISettingsProvider {
+         private void updateHub(Tab t) {
+             if (hub == null) return;
+-            hub.setText(roman(tabs.size()));
++            hub.setText("📁");
+             updateHubRings();
+             hub.setContentDescription("Вкладки: открыто " + tabs.size() + ", сейчас " + (tabs.indexOf(t) + 1)
+@@ -5449,5 +5449,4 @@ public class Browser implements IPlugin, ISettingsProvider {
+             btnReload.setText(t.loading ? "✕" : "↻");
+             btnReload.setContentDescription(t.loading ? "Остановить загрузку" : "Обновить страницу");
+-            btnTabs.setText(String.valueOf(tabs.size()));
+             btnTabs.setContentDescription("Вкладки: открыто " + tabs.size() + ", сейчас " + (tabs.indexOf(t) + 1)
+                     + ", профиль " + profileName(t.profile));
