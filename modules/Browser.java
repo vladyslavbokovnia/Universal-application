@@ -1415,7 +1415,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                     if (cur.loading) cur.wv.stopLoading(); else reloadTab(cur);
                 }
             });
-            btnTabs = toolButton("1", "Вкладки", new View.OnClickListener() {
+            btnTabs = toolButton("📁", "Вкладки", new View.OnClickListener() {
                 @Override public void onClick(View v) { openTabsRoot(); }
             });
             btnTabs.setTextSize(16);
@@ -2023,7 +2023,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             hub.setTextSize(15);
             hub.setTypeface(hub.getTypeface(), android.graphics.Typeface.BOLD);
             hub.setGravity(Gravity.CENTER);
-            hub.setText("I");
+            hub.setText("📁");
             hub.setBackground(null);      // фон и кольца задаёт HubView по уровню: верхний без фона, основной гладкий, глубже кольца
             ((HubView) hub).setRings(0);
             hub.setAlpha(HUB_ALPHA);
@@ -2115,7 +2115,7 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         private void updateHub(Tab t) {
             if (hub == null) return;
-            hub.setText(roman(tabs.size()));
+            hub.setText("📁");
             updateHubRings();
             hub.setContentDescription("Вкладки: открыто " + tabs.size() + ", сейчас " + (tabs.indexOf(t) + 1)
                     + ". Долгое нажатие: кнопки управления");
@@ -5448,7 +5448,6 @@ public class Browser implements IPlugin, ISettingsProvider {
             setEnabledLook(btnFwd, t.wv != null && t.wv.canGoForward());
             btnReload.setText(t.loading ? "✕" : "↻");
             btnReload.setContentDescription(t.loading ? "Остановить загрузку" : "Обновить страницу");
-            btnTabs.setText(String.valueOf(tabs.size()));
             btnTabs.setContentDescription("Вкладки: открыто " + tabs.size() + ", сейчас " + (tabs.indexOf(t) + 1)
                     + ", профиль " + profileName(t.profile));
             updateHub(t);
