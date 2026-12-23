@@ -1,0 +1,121 @@
+diff --git a/modules/Browser.java b/modules/Browser.java
+index c381dbf..d8ea753 100644
+--- a/modules/Browser.java
++++ b/modules/Browser.java
+@@ -428,5 +428,5 @@ public class Browser implements IPlugin, ISettingsProvider {
+         l.add(SettingItem.choice("restore_mode", "💾 Страницы после перезапуска",
+                 "Как вернуть вкладки после перезапуска приложения или смерти процесса. Состояние и кэш: история и место на странице, загрузка из кэша WebView. Снимок MHTML: сначала кэш WebView, а если страницы там нет, сохранённый файл; открывается без сети, но это статичный снимок без скриптов; ↻ открывает живую страницу",
+-                java.util.Arrays.asList("Состояние и кэш WebView", "Снимок MHTML (saveWebArchive)", "Выключено"), 0));
++                java.util.Arrays.asList("Состояние и кэш WebView", "Снимок MHTML (saveWebArchive)", "Выключено", "Снимок HTML (читается скриптом)"), 0));
+         l.add(SettingItem.toggle("keep_screen_on", "💡 Не гасить экран", "Пока открыт браузер", false));
+         l.add(SettingItem.toggle("fullscreen", "⛶ Полноэкранный режим",
+@@ -3068,10 +3068,11 @@ public class Browser implements IPlugin, ISettingsProvider {
+         /** 0: состояние и кэш WebView, 1: MHTML-снимок, 2: выключено. Старая настройка cache_restore=false даёт «выключено». */
+         private int restoreMode() {
+-            if (sp.contains("restore_mode")) return Math.max(0, Math.min(2, sp.getInt("restore_mode", 0)));
++            if (sp.contains("restore_mode")) return Math.max(0, Math.min(3, sp.getInt("restore_mode", 0)));
+             return sp.getBoolean("cache_restore", true) ? 0 : 2;
+         }
+ 
+         private boolean isSnap(Tab t, String url) {
+-            return t.snapUrl != null && url != null && url.startsWith("file:");
++            return t.snapUrl != null && url != null && (url.startsWith("file:")
++                    || restoreMode() == 3 && (url.startsWith("data:") || url.equals(t.snapUrl)));
+         }
+ 
+@@ -3082,10 +3083,55 @@ public class Browser implements IPlugin, ISettingsProvider {
+         }
+ 
+-        private File snapFile(Tab t) { return new File(snapDir(), t.uid + ".mhtml"); }
++        private File snapFile(Tab t) { return new File(snapDir(), t.uid + (restoreMode() == 3 ? ".html" : ".mhtml")); }
++
++        /** Открыть снимок вкладки. HTML открывается под адресом оригинала (скрипты работают как на живой странице), MHTML из файла. */
++        private boolean loadSnapshot(Tab t, WebView w) {
++            File f = snapFile(t);
++            if (!f.exists() || t.url == null || !(t.url.startsWith("http://") || t.url.startsWith("https://"))) return false;
++            t.snapUrl = t.url;          // адрес вкладки остаётся адресом оригинала
++            if (restoreMode() == 3) {
++                try {
++                    byte[] data = new byte[(int) f.length()];
++                    java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f));
++                    try { in.readFully(data); } finally { in.close(); }
++                    w.loadDataWithBaseURL(t.url, new String(data, "UTF-8"), "text/html", "utf-8", t.url);
++                } catch (Throwable e) {
++                    t.snapUrl = null;
++                    return false;
++                }
++            } else {
++                w.getSettings().setAllowFileAccess(true);     // только на время загрузки снимка, в onPageFinished снова выключается
++                w.loadUrl(Uri.fromFile(f).toString());
++            }
++            return true;
++        }
++
++        /** Снимок HTML: разметка страницы без её скриптов и фреймов. */
++        private void saveHtmlSnapshot(final Tab t) {
++            final File f = snapFile(t);
++            t.wv.evaluateJavascript("(function(){var d=document.documentElement.cloneNode(true);"
++                    + "d.querySelectorAll('script,iframe,meta[http-equiv]').forEach(function(e){e.remove();});"
++                    + "return '<!DOCTYPE html>'+d.outerHTML;})()", new ValueCallback<String>() {
++                @Override public void onReceiveValue(final String v) {
++                    if (closed || v == null || "null".equals(v)) return;
++                    pool.execute(new Runnable() {
++                        @Override public void run() {
++                            try {
++                                File tmp = new File(f.getPath() + ".tmp");
++                                OutputStream o = new FileOutputStream(tmp);
++                                try { o.write(new JSONArray("[" + v + "]").getString(0).getBytes("UTF-8")); } finally { o.close(); }
++                                if (!tmp.renameTo(f)) tmp.delete();
++                            } catch (Throwable ignored) { }
++                        }
++                    });
++                }
++            });
++        }
+ 
+         /** Вся страница одним файлом MHTML (WebView.saveWebArchive, только с главного потока). Пишется во временный файл и подменяет прежний снимок. */
+         private void saveSnapshot(final Tab t) {
+-            if (closed || restoreMode() != 1 || t == null || t.wv == null || t.blocked || t.snapUrl != null || t.url == null
++            if (closed || (restoreMode() != 1 && restoreMode() != 3) || t == null || t.wv == null || t.blocked || t.snapUrl != null || t.url == null
+                     || !(t.url.startsWith("http://") || t.url.startsWith("https://"))) return;
++            if (restoreMode() == 3) { saveHtmlSnapshot(t); return; }
+             try {
+                 final File f = snapFile(t);
+@@ -3394,4 +3440,5 @@ public class Browser implements IPlugin, ISettingsProvider {
+                     new File(stateDir(), t.uid + ".bin").delete();
+                     new File(snapDir(), t.uid + ".mhtml").delete();
++                    new File(snapDir(), t.uid + ".html").delete();
+                 } catch (Throwable ignored) { }
+             }
+@@ -3817,8 +3864,8 @@ public class Browser implements IPlugin, ISettingsProvider {
+                 t.diskState = false;
+                 t.saved = loadTabState(t);
+-                t.cacheOnce = rm == 1 || t.saved != null;       // страница из прошлого запуска: сначала берём её из кэша, без трафика
++                t.cacheOnce = rm == 1 || rm == 3 || t.saved != null;       // страница из прошлого запуска: сначала берём её из кэша, без трафика
+             }
+             // режим снимка: только кэш, при промахе onReceivedError открывает MHTML; иначе кэш, а при промахе сеть
+-            if (t.cacheOnce) s.setCacheMode(rm == 1 ? WebSettings.LOAD_CACHE_ONLY : WebSettings.LOAD_CACHE_ELSE_NETWORK);
++            if (t.cacheOnce) s.setCacheMode(rm == 1 || rm == 3 ? WebSettings.LOAD_CACHE_ONLY : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+             if (t.saved != null) {
+                 WebBackForwardList l = w.restoreState(t.saved);
+@@ -3901,5 +3948,5 @@ public class Browser implements IPlugin, ISettingsProvider {
+ 
+             @Override public void onReceivedError(final WebView v, android.webkit.WebResourceRequest req, android.webkit.WebResourceError err) {
+-                if (!t.cacheOnce || restoreMode() != 1 || !req.isForMainFrame()) return;
++                if (!t.cacheOnce || (restoreMode() != 1 && restoreMode() != 3) || !req.isForMainFrame()) return;
+                 t.cacheOnce = false;            // в кэше WebView страницы нет
+                 v.post(new Runnable() {
+@@ -3907,12 +3954,5 @@ public class Browser implements IPlugin, ISettingsProvider {
+                         if (closed || t.wv != v) return;
+                         v.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+-                        File mf = snapFile(t);
+-                        if (mf.exists() && t.url != null && (t.url.startsWith("http://") || t.url.startsWith("https://"))) {
+-                            t.snapUrl = t.url;          // адрес вкладки остаётся адресом оригинала, показывается файл
+-                            v.getSettings().setAllowFileAccess(true);     // только на время загрузки снимка
+-                            v.loadUrl(Uri.fromFile(mf).toString());
+-                        } else {
+-                            v.reload();                 // снимка нет: берём из сети
+-                        }
++                        if (!loadSnapshot(t, v)) v.reload();      // снимка нет: берём из сети
+                     }
+                 });
