@@ -1,0 +1,20 @@
+diff --git a/modules/JoysticksModule.java b/modules/JoysticksModule.java
+--- a/modules/JoysticksModule.java
++++ b/modules/JoysticksModule.java
+@@ -126,6 +126,7 @@
+             {"ap:stop_after", "🛑 Плеер: стоп после трека"}, {"ap:lock", "🔒 Плеер: блок касаний"},
+             {"ap:auto_delete", "🗑 Плеер: автоудаление (вкл/выкл)"},
+             {"ap:undelete", "↩ Плеер: отменить удаление"}, {"ap:bookmark", "🔖 Плеер: закладка (поставить / перейти)"},
++            {"ap:yt_like", "👍 Плеер: лайк на YouTube"}, {"ap:yt_sub", "📺 Плеер: подписаться на канал"},
+             {"dial", "🕒 Циферблат: стрелки → 0/25/50/75% трека"},
+             {"play", "▶ Воспроизведение"}, {"pause", "⏸ Пауза"}, {"stop", "⏹ Стоп"}, {"mute", "🔇 Без звука"},
+             {"seek_fwd", "⏭ Перемотка на шаг вперёд (медиасессия)"}, {"seek_back", "⏮ Перемотка на шаг назад (медиасессия)"},
+@@ -304,7 +305,7 @@
+     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
+ 
+     @Override public String getName() { return NAME; }
+-    @Override public int getVersion() { return 3; }
++    @Override public int getVersion() { return 4; }
+     @Override public String getDescription() {
+         return "Геймпад и пульт в одном модуле: одна схема кнопок, одно/двойное/долгое нажатие, команды плеера через Shizuku при выключенном экране, мост в Linux, профили геймпада";
+     }
