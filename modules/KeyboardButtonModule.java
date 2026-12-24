@@ -292,16 +292,17 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             android.content.ComponentName cn = new android.content.ComponentName(svc.getPackageName(), svc.getClass().getName());
             android.content.pm.ServiceInfo si = svc.getPackageManager()
                     .getServiceInfo(cn, android.content.pm.PackageManager.GET_META_DATA);
-            int res = si.metaData != null ? si.metaData.getInt("android.view.accessibilityservice") : 0;
+            int res = si.metaData != null ? si.metaData.getInt("android.accessibilityservice") : 0;
             if (res == 0) { sb.append("конфига службы в манифесте нет"); return sb.toString(); }
             android.content.res.XmlResourceParser x = svc.getResources().getXml(res);
             int ev = x.getEventType();
+            String ns = "http://schemas.android.com/apk/res/android";
             for (int step = 0; ev != android.content.res.XmlResourceParser.END_DOCUMENT && step < 100; step++) {
                 if (ev == android.content.res.XmlResourceParser.START_TAG) {
-                    sb.append("конфиг: типы=").append(x.getAttributeValue(null, "accessibilityEventTypes"))
-                            .append(", флаги=").append(x.getAttributeValue(null, "accessibilityFlags"))
-                            .append(", окна=").append(x.getAttributeValue(null, "canRetrieveWindowContent"))
-                            .append(", жесты=").append(x.getAttributeValue(null, "canPerformGestures"));
+                    sb.append("конфиг: типы=").append(x.getAttributeValue(ns, "accessibilityEventTypes"))
+                            .append(", флаги=").append(x.getAttributeValue(ns, "accessibilityFlags"))
+                            .append(", окна=").append(x.getAttributeValue(ns, "canRetrieveWindowContent"))
+                            .append(", жесты=").append(x.getAttributeValue(ns, "canPerformGestures"));
                     break;
                 }
                 ev = x.next();       // v7 забывал next() — парсер стоял на месте и вешал главный поток намертво
@@ -509,7 +510,10 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             }
             for (AccessibilityWindowInfo w : svc.getWindows()) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-                AccessibilityNodeInfo f = findInput(w.getRoot(), focusedOnly);
+                AccessibilityNodeInfo wr = w.getRoot();
+                if (wr == null) continue;
+                AccessibilityNodeInfo f = wr.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f == null) f = findInput(wr, focusedOnly);
                 if (f != null) return f;
             }
         } catch (Throwable ignored) { }
