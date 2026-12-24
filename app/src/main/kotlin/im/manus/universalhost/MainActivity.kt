@@ -73,18 +73,18 @@ class MainActivity : Activity() {
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Color.BLACK)
 
-        // все кнопки слева: справа лежит сенсорная зона панели недавних приложений
+        // значки делят всю ширину поровну
         val bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
         back = GlyphView(this, GlyphView.ARROW)
         back.alpha = 0.6f
         back.setOnClickListener { leaveFolder() }
-        bar.addView(back, LinearLayout.LayoutParams(dp(56), dp(56)))
+        bar.addView(back, LinearLayout.LayoutParams(0, dp(56), 1f))
         gear = GlyphView(this, GlyphView.GEAR)
         gear.setOnClickListener {
             currentFolder?.let { openSettings(ModuleStorage.folderTarget(it), it) }
         }
-        bar.addView(gear, LinearLayout.LayoutParams(dp(56), dp(56)))
+        bar.addView(gear, LinearLayout.LayoutParams(0, dp(56), 1f))
         updBox = LinearLayout(this)
         updBox.orientation = LinearLayout.HORIZONTAL
         btnApk = GlyphView(this, GlyphView.APK)
@@ -93,19 +93,19 @@ class MainActivity : Activity() {
             updateApp()
             true
         }
-        updBox.addView(btnApk, LinearLayout.LayoutParams(dp(56), dp(56)))
+        updBox.addView(btnApk, LinearLayout.LayoutParams(0, dp(56), 1f))
         btnMods = GlyphView(this, GlyphView.MODULES)
         btnMods.setOnClickListener { updateModules() }
-        updBox.addView(btnMods, LinearLayout.LayoutParams(dp(56), dp(56)))
+        updBox.addView(btnMods, LinearLayout.LayoutParams(0, dp(56), 1f))
         btnScripts = GlyphView(this, GlyphView.SCRIPTS)
         btnScripts.setOnClickListener { updateScripts() }
-        updBox.addView(btnScripts, LinearLayout.LayoutParams(dp(56), dp(56)))
+        updBox.addView(btnScripts, LinearLayout.LayoutParams(0, dp(56), 1f))
         btnDiag = GlyphView(this, GlyphView.DIAG)
         btnDiag.contentDescription = "Диагностика: скопировать отчёт всех модулей. Долгое нажатие: отправить"
         btnDiag.setOnClickListener { copyDiagnostics(false) }
         btnDiag.setOnLongClickListener { copyDiagnostics(true); true }
-        updBox.addView(btnDiag, LinearLayout.LayoutParams(dp(56), dp(56)))
-        bar.addView(updBox, LinearLayout.LayoutParams(-2, dp(56)))
+        updBox.addView(btnDiag, LinearLayout.LayoutParams(0, dp(56), 1f))
+        bar.addView(updBox, LinearLayout.LayoutParams(0, dp(56), 5f))
         val toastPanel = HostToast.settingsPanel(this)
         toastPanel.visibility = View.GONE
         val toastButton = android.widget.TextView(this)
@@ -117,7 +117,7 @@ class MainActivity : Activity() {
         toastButton.setOnClickListener {
             toastPanel.visibility = if (toastPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
-        updBox.addView(toastButton, LinearLayout.LayoutParams(dp(48), dp(56)))
+        updBox.addView(toastButton, LinearLayout.LayoutParams(0, dp(56), 1f))
         root.addView(bar, LinearLayout.LayoutParams(-1, dp(56)))
         root.addView(toastPanel, LinearLayout.LayoutParams(-1, dp(56)))
 
@@ -412,7 +412,7 @@ class MainActivity : Activity() {
         })
 
         val inFolder = currentFolder != null
-        back.visibility = if (inFolder) View.VISIBLE else View.INVISIBLE
+        back.visibility = if (inFolder) View.VISIBLE else View.GONE
         gear.visibility = if (inFolder) View.VISIBLE else View.GONE
         grid.dropOutView = if (inFolder) back else null
     }
