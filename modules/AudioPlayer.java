@@ -1853,6 +1853,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                 if (o != tr && !o.video && o.path != null && o.title != null && o.title.equalsIgnoreCase(tr.title)) alts.add(o.path);
             }
         }
+        if (isTrashed(tr)) alts.add(path.replace("/" + TRASH_DIR + "/", "/"));   // .url остался в прежней папке
         String c = linkCache.get(path);
         if (c != null) {
             if (c.length() > 0) { badge.setTag(c); badge.setVisibility(View.VISIBLE); }
@@ -1947,7 +1948,40 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
         int dot = path.lastIndexOf('.');
         if (dot < 0) return null;
         File f = new File(path.substring(0, dot) + ".jpg");
-        return f.isFile() ? f : null;
+        if (f.isFile()) return f;
+        // трек в «Удалённых»: переезжает только сам файл, превью остаётся в прежней папке
+        File dir = f.getParentFile();
+        if (dir == null || !TRASH_DIR.equals(dir.getName()) || dir.getParentFile() == null) return null;
+        File old = new File(dir.getParentFile(), f.getName());
+        return old.isFile() ? old : null;
+    }
+
+    /** Файла .jpg нет (SnapTube и др.): обложка из тегов самого файла, у видео без неё берётся кадр; null — нет. */
+    private static Bitmap embeddedCover(String path, int targetW) {
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            r.setDataSource(path);
+            byte[] art = r.getEmbeddedPicture();
+            if (art != null) {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(art, 0, art.length, o);
+                int s = 1;
+                while (o.outWidth / (s * 2) >= targetW) s *= 2;
+                BitmapFactory.Options o2 = new BitmapFactory.Options();
+                o2.inSampleSize = s;
+                o2.inPreferredConfig = Bitmap.Config.RGB_565;
+                return BitmapFactory.decodeByteArray(art, 0, art.length, o2);
+            }
+            if (!isVideoName(path)) return null;
+            Bitmap frame = r.getFrameAtTime(5000000L);
+            if (frame == null || frame.getWidth() <= targetW) return frame;
+            return Bitmap.createScaledBitmap(frame, targetW, Math.max(1, frame.getHeight() * targetW / frame.getWidth()), true);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try { r.release(); } catch (Throwable t) { }
+        }
     }
 
     private static Bitmap decodeCover(File f, int targetW) {
@@ -1981,6 +2015,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                     try {
                         File f = coverFile(path);
                         if (f != null) bm = decodeCover(f, targetW);
+                        if (bm == null) bm = embeddedCover(path, targetW);
                     } catch (Throwable t) { }
                     final Bitmap fb = bm;
                     h.post(new Runnable() {
