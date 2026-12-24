@@ -147,6 +147,8 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             {"reverse", "🔃 Обратный порядок вкл/выкл"},
             {"undelete", "↩ Отменить удаление"},
             {"bookmark", "🔖 Закладка: поставить / перейти"},
+            {"yt_like", "👍 Лайк на YouTube"},
+            {"yt_sub", "🔔 Подписаться на канал"},
     };
 
     private static final String PL_LATER = "pl_later";
@@ -191,7 +193,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     };
 
     @Override public String getName() { return "Аудиоплеер"; }
-    @Override public int getVersion() { return 32; }
+    @Override public int getVersion() { return 33; }
     @Override public String getDescription() {
         return "Аудиоплеер и пульт: песни с устройства, управление другим плеером, геймпад, гарнитура, стик-циферблат по треку; "
                 + "загрузка звука и видео с переводом по ссылкам YouTube (бывший модуль «YouTube аудио»).";
@@ -462,16 +464,50 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
         return ((android.webkit.CookieManager) cm).getCookie("https://www.youtube.com");
     }
 
+    /** Id ролика YouTube из файла-ссылки рядом с треком или null. */
+    private static String fbVideoId(Track t) {
+        if (t == null || t.path == null) return null;
+        String url = readLinkFile(t.path);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:v=|youtu\\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})").matcher(url);
+        return url.contains("youtu") && m.find() ? m.group(1) : null;
+    }
+
+    private java.util.LinkedHashSet<String> fbActs() {
+        java.util.LinkedHashSet<String> r = new java.util.LinkedHashSet<String>();
+        SharedPreferences p = prefs();
+        if (p != null) for (String line : p.getString("yt_act_q", "").split("\n")) if (line.length() > 0) r.add(line);
+        return r;
+    }
+
+    private void fbActsSave(java.util.Set<String> a) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putString("yt_act_q", TextUtils.join("\n", a)).apply();
+    }
+
+    /** Кнопка пульта: лайк или подписка для играющего ролика; без сети ждёт в очереди. */
+    private void fbPress(String kind) {
+        Track t = videoVv != null ? videoTr : (cur >= 0 && cur < tracks.size() ? tracks.get(cur) : null);
+        String id = fbVideoId(t);
+        if (id == null) { speak("У этого трека нет ссылки на ютуб"); return; }
+        java.util.LinkedHashSet<String> a = fbActs();
+        a.add(kind + " " + id);
+        fbActsSave(a);
+        speak(kind.equals("like") ? "Лайк в очереди" : "Подписка в очереди");
+        fbNextTry = 0;
+        fbFlush(false);
+    }
+
     private void fbFlush(final boolean manual) {
         if (fbBusy || (!manual && SystemClock.elapsedRealtime() < fbNextTry)) return;
         final java.util.LinkedHashMap<String, Integer> q = fbLoad();
-        if (q.isEmpty()) { if (manual) toast("Отправлять нечего"); return; }
+        final java.util.LinkedHashSet<String> acts = fbActs();
+        if (q.isEmpty() && acts.isEmpty()) { if (manual) toast("Отправлять нечего"); return; }
         android.net.ConnectivityManager net = (android.net.ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
         android.net.NetworkInfo ni = net == null ? null : net.getActiveNetworkInfo();
         SharedPreferences p = prefs();
         boolean wifiOnly = p != null && p.getBoolean("wifi_only", false);
         if (ni == null || !ni.isConnected() || (wifiOnly && net.isActiveNetworkMetered())) {
-            if (manual) toast("Нет подходящей сети, в очереди: " + q.size());
+            if (manual) toast("Нет подходящей сети, в очереди: " + (q.size() + acts.size()));
             return;
         }
         fbNextTry = SystemClock.elapsedRealtime() + 60000L;
@@ -491,6 +527,11 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                     try { fbSend(e.getKey(), e.getValue().intValue(), cookies); done.add(e.getKey()); }
                     catch (Throwable t) { err = String.valueOf(t.getMessage()); }
                 }
+                final ArrayList<String> sent = new ArrayList<String>();
+                for (String a : acts) {
+                    try { fbAct(a.startsWith("like "), a.substring(a.indexOf(' ') + 1), cookies); sent.add(a); }
+                    catch (Throwable t) { err = String.valueOf(t.getMessage()); }
+                }
                 final String error = err;
                 h.post(new Runnable() {
                     @Override public void run() {
@@ -498,11 +539,61 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                         for (String id : done) if (q.get(id).equals(now.get(id))) now.remove(id);
                         fbSave(now);
                         fbBusy = false;
-                        if (manual) toast("Отправлено: " + done.size() + (error.length() > 0 ? ", ошибка: " + error : ""));
+                        java.util.LinkedHashSet<String> left = fbActs();
+                        left.removeAll(sent);
+                        fbActsSave(left);
+                        for (String a : sent) speak(a.startsWith("like ") ? "Лайк отправлен" : "Подписка отправлена");
+                        if (manual) toast("Отправлено: " + (done.size() + sent.size()) + (error.length() > 0 ? ", ошибка: " + error : ""));
                     }
                 });
             }
         }).start();
+    }
+
+    private static String fbFind(String page, String re, String def) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(re).matcher(page);
+        return m.find() ? m.group(1) : def;
+    }
+
+    /** Лайк или подписка тем же внутренним запросом, что и сайт: подпись SAPISIDHASH из cookies профиля. */
+    private static void fbAct(boolean like, String id, String cookies) throws Exception {
+        String page = fbGet("https://www.youtube.com/watch?v=" + id, cookies);
+        String ver = fbFind(page, "\"INNERTUBE_CLIENT_VERSION\":\"([^\"]+)\"", null);
+        String sid = fbFind(cookies, "(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)", null);
+        if (ver == null || sid == null) throw new Exception("нет данных для входа");
+        String origin = "https://www.youtube.com";
+        long ts = System.currentTimeMillis() / 1000L;
+        StringBuilder hash = new StringBuilder();
+        for (byte b : java.security.MessageDigest.getInstance("SHA-1").digest((ts + " " + sid + " " + origin).getBytes("UTF-8")))
+            hash.append(String.format(Locale.US, "%02x", b & 255));
+        String target;
+        if (like) target = "\"target\":{\"videoId\":\"" + id + "\"}";
+        else {
+            String ch = fbFind(page, "\"videoDetails\":\\{.*?\"channelId\":\"(UC[A-Za-z0-9_-]{22})\"", null);
+            if (ch == null) throw new Exception("канал не найден");
+            target = "\"channelIds\":[\"" + ch + "\"]";
+        }
+        String body = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"" + ver + "\"}}," + target + "}";
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(origin + "/youtubei/v1/"
+                + (like ? "like/like" : "subscription/subscribe") + "?prettyPrint=false").openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(20000);
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setRequestProperty("Cookie", cookies);
+        c.setRequestProperty("Origin", origin);
+        c.setRequestProperty("X-Origin", origin);
+        c.setRequestProperty("Authorization", "SAPISIDHASH " + ts + "_" + hash);
+        c.setRequestProperty("X-Goog-AuthUser", fbFind(page, "\"SESSION_INDEX\":\"?(\\d+)", "0"));
+        String brand = fbFind(page, "\"DELEGATED_SESSION_ID\":\"([^\"]+)\"", null);
+        if (brand != null) c.setRequestProperty("X-Goog-PageId", brand);
+        try {
+            java.io.OutputStream out = c.getOutputStream();
+            out.write(body.getBytes("UTF-8"));
+            out.close();
+            int code = c.getResponseCode();
+            if (code != 200) throw new Exception("ответ " + code);
+        } finally { c.disconnect(); }
     }
 
     private static String fbGet(String url, String cookies) throws Exception {
@@ -3116,6 +3207,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
         if (a == null) return;
         if (a.equals("undelete")) { undoDelete(); return; }
         if (a.equals("bookmark")) { bookmarkPress(); return; }
+        if (a.equals("yt_like") || a.equals("yt_sub")) { fbPress(a.equals("yt_like") ? "like" : "sub"); return; }
         if (!a.startsWith("vol_") && videoControl(a)) return;
         if (!a.startsWith("vol_") && routeExternal(a)) return;
         if (a.equals("later")) { addCurrentTo(PL_LATER); return; }
@@ -3195,7 +3287,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                 "Ролик слушали или смотрели от 30 секунд: при сети он попадает в историю YouTube", true));
         r.add(SettingItem.slider("yt_fb_profile", "👤 Профиль браузера для отметок",
                 "Номер профиля (1 — основной), в котором выполнен вход в YouTube", 1, 6, 1, 1));
-        r.add(SettingItem.action("yt_fb_send", "📤 Отправить сейчас, в очереди: " + fbLoad().size(), ""));
+        r.add(SettingItem.action("yt_fb_send", "📤 Отправить сейчас, в очереди: " + (fbLoad().size() + fbActs().size()), ""));
         r.add(SettingItem.section("🎧 Загрузка YouTube"));
         r.add(SettingItem.toggle("auto_mode", "🤖 Загружать автоматически",
                 "Включено: ссылки качаются сами, как только есть подходящая сеть. Выключено: ссылки ждут в списке «Загрузка», пока не нажмёшь на плитку.", true));
