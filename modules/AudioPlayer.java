@@ -193,7 +193,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     };
 
     @Override public String getName() { return "Аудиоплеер"; }
-    @Override public int getVersion() { return 35; }
+    @Override public int getVersion() { return 36; }
     @Override public String getDescription() {
         return "Аудиоплеер и пульт: песни с устройства, управление другим плеером, геймпад, гарнитура, стик-циферблат по треку; "
                 + "загрузка звука и видео с переводом по ссылкам YouTube (бывший модуль «YouTube аудио»).";
@@ -1662,10 +1662,15 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             session.setCallback(new MediaSession.Callback() {
                 @Override public void onPlay() {
                     hsNote("onPlay: играет=" + isPlaying() + ", трек готов=" + prepared);
+                    if (pendActive()) keepPending();
                     playNow();
                 }
                 @Override public void onPause() {
                     hsNote("onPause: играет=" + isPlaying());
+                    if (pendActive()) {
+                        keepPending();
+                        if (isPlaying()) return;     // кнопка только оставляет трек
+                    }
                     pause();
                 }
                 @Override public void onSkipToNext() { headsetSkip(1); }
@@ -3380,6 +3385,11 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
 
     private void doPerform(String a) {
         if (a == null) return;
+        // окно «оставить»: play/пауза и «отменить удаление» с пульта оставляют трек, как кнопка гарнитуры
+        if ((a.equals("play_pause") || a.equals("undelete")) && pendActive()) {
+            keepPending();
+            if (a.equals("undelete") || isPlaying()) return;   // на паузе play/пауза идёт дальше и запускает воспроизведение
+        }
         if (a.equals("undelete")) { undoDelete(); return; }
         if (a.equals("bookmark")) { bookmarkPress(); return; }
         if (a.equals("yt_like") || a.equals("yt_sub")) { fbPress(a.equals("yt_like") ? "like" : "sub"); return; }
