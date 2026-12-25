@@ -193,7 +193,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     };
 
     @Override public String getName() { return "Аудиоплеер"; }
-    @Override public int getVersion() { return 34; }
+    @Override public int getVersion() { return 35; }
     @Override public String getDescription() {
         return "Аудиоплеер и пульт: песни с устройства, управление другим плеером, геймпад, гарнитура, стик-циферблат по треку; "
                 + "загрузка звука и видео с переводом по ссылкам YouTube (бывший модуль «YouTube аудио»).";
@@ -519,10 +519,8 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                 boolean on = local;
                 try {
                     String page = fbGet("https://www.youtube.com/watch?v=" + id, cookies);
-                    String v = fbFind(page, kind.equals("like")
-                            ? "\"likeStatusEntity\":\\{[^}]*?\"likeStatus\":\"([A-Z]+)\""
-                            : "\"subscriptionStateEntity\":\\{[^}]*?\"subscribed\":(true|false)", null);
-                    if (v != null) on = v.equals("LIKE") || v.equals("true");
+                    Boolean v = fbState(page, kind.equals("like"));
+                    if (v != null) on = v.booleanValue();
                 } catch (Throwable e) { }
                 final boolean state = on;
                 h.post(new Runnable() {
@@ -557,6 +555,53 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
         return new java.util.HashSet<String>(java.util.Arrays.asList((p == null ? "" : p.getString("yt_done", "")).split("\n")));
     }
 
+    private java.util.LinkedHashSet<String> fbAsks() {
+        java.util.LinkedHashSet<String> r = new java.util.LinkedHashSet<String>();
+        SharedPreferences p = prefs();
+        if (p != null) for (String line : p.getString("yt_confirm", "").split("\n")) if (line.indexOf('\t') > 0) r.add(line);
+        return r;
+    }
+
+    private void fbAsksSave(java.util.Set<String> c) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putString("yt_confirm", TextUtils.join("\n", c)).apply();
+    }
+
+    /** Строки «уже стоит — убрать или оставить?» в начале списка «Загрузка». */
+    private void fbRows(Context ctx, android.view.ViewGroup box, android.content.res.ColorStateList color) {
+        for (final String line : fbAsks()) {
+            final String key = line.substring(0, line.indexOf('\t'));
+            final android.widget.LinearLayout row = new android.widget.LinearLayout(ctx);
+            row.setOrientation(android.widget.LinearLayout.VERTICAL);
+            android.widget.TextView text = new android.widget.TextView(ctx);
+            text.setTextColor(color);
+            text.setText((key.startsWith("like ") ? "👍 Лайк уже стоит: " : "🔔 Подписка уже есть: ") + line.substring(line.indexOf('\t') + 1));
+            row.addView(text);
+            android.widget.LinearLayout buttons = new android.widget.LinearLayout(ctx);
+            for (final boolean undo : new boolean[]{false, true}) {
+                android.widget.Button b = new android.widget.Button(ctx);
+                b.setText(!undo ? "Оставить" : key.startsWith("like ") ? "Убрать лайк" : "Отписаться");
+                b.setOnClickListener(new android.view.View.OnClickListener() {
+                    @Override public void onClick(android.view.View v) {
+                        java.util.LinkedHashSet<String> c = fbAsks();
+                        c.remove(line);
+                        fbAsksSave(c);
+                        row.setVisibility(android.view.View.GONE);
+                        if (!undo) return;
+                        java.util.LinkedHashSet<String> a = fbActs();
+                        a.add("un" + key);
+                        fbActsSave(a);
+                        fbNextTry = 0;
+                        fbFlush(false);
+                    }
+                });
+                buttons.addView(b);
+            }
+            row.addView(buttons);
+            box.addView(row);
+        }
+    }
+
     private void fbFlush(final boolean manual) {
         if (fbBusy || (!manual && SystemClock.elapsedRealtime() < fbNextTry)) return;
         final java.util.LinkedHashMap<String, Integer> q = fbLoad();
@@ -588,8 +633,13 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                     catch (Throwable t) { err = String.valueOf(t.getMessage()); }
                 }
                 final ArrayList<String> sent = new ArrayList<String>();
+                final ArrayList<String> ask = new ArrayList<String>();
                 for (String a : acts) {
-                    try { fbAct(a.substring(0, a.indexOf(' ')), a.substring(a.indexOf(' ') + 1), cookies); sent.add(a); }
+                    try {
+                        String title = fbAct(a.substring(0, a.indexOf(' ')), a.substring(a.indexOf(' ') + 1), cookies);
+                        sent.add(a);
+                        if (title != null) ask.add(a + "\t" + title);
+                    }
                     catch (Throwable t) { err = String.valueOf(t.getMessage()); }
                 }
                 final String error = err;
@@ -606,8 +656,17 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
                         for (String a : sent) {
                             boolean undo = a.startsWith("un");
                             if (undo) was.remove(a.substring(2)); else was.add(a);
+                            boolean waits = false;
+                            for (String line : ask) if (line.startsWith(a + "\t")) waits = true;
+                            if (waits) continue;
                             if (a.contains("like ")) speak(undo ? "Лайк убран" : "Лайк отправлен");
                             else speak(undo ? "Отписка отправлена" : "Подписка отправлена");
+                        }
+                        if (!ask.isEmpty()) {
+                            java.util.LinkedHashSet<String> c = fbAsks();
+                            c.addAll(ask);
+                            fbAsksSave(c);
+                            speak("Уже стоит: " + ask.size() + ". Подтвердите в списке Загрузка");
                         }
                         SharedPreferences sp = prefs();
                         if (sp != null && !sent.isEmpty()) sp.edit().putString("yt_done", TextUtils.join("\n", was)).apply();
@@ -624,9 +683,20 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     }
 
     /** Лайк или подписка тем же внутренним запросом, что и сайт: подпись SAPISIDHASH из cookies профиля. */
-    private static void fbAct(String kind, String id, String cookies) throws Exception {
+    /** Стоит ли уже лайк или подписка по странице ролика; null — определить не удалось. */
+    private static Boolean fbState(String page, boolean like) {
+        String v = fbFind(page, like
+                ? "\"likeStatusEntity\":\\{[^}]*?\"likeStatus\":\"([A-Z]+)\""
+                : "\"subscriptionStateEntity\":\\{[^}]*?\"subscribed\":(true|false)", null);
+        return v == null ? null : Boolean.valueOf(v.equals("LIKE") || v.equals("true"));
+    }
+
+    /** Возвращает null, когда действие отправлено, и название ролика, когда оно уже стоит и нужно подтверждение. */
+    private static String fbAct(String kind, String id, String cookies) throws Exception {
         boolean like = kind.endsWith("like"), undo = kind.startsWith("un");
         String page = fbGet("https://www.youtube.com/watch?v=" + id, cookies);
+        if (!undo && Boolean.TRUE.equals(fbState(page, like)))
+            return fbFind(page, "<title>(.*?)(?: - YouTube)?</title>", id).replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'");
         String ver = fbFind(page, "\"INNERTUBE_CLIENT_VERSION\":\"([^\"]+)\"", null);
         String sid = fbFind(cookies, "(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)", null);
         if (ver == null || sid == null) throw new Exception("нет данных для входа");
@@ -663,6 +733,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             int code = c.getResponseCode();
             if (code != 200) throw new Exception("ответ " + code);
         } finally { c.disconnect(); }
+        return null;
     }
 
     private static String fbGet(String url, String cookies) throws Exception {
@@ -4439,6 +4510,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
             updateListButtons();
             if (listMode == 4) {                      // «Загрузка»: очередь модуля «YouTube аудио» прямо в плеере
                 markedCur = -2;
+                fbRows(ctx, trackRows, trackHead.getTextColors());
                 trackRows.addView(YtQueueView.create(ctx));
                 return;
             }
