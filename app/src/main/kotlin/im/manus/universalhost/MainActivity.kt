@@ -428,9 +428,10 @@ class MainActivity : Activity() {
     private fun moduleBitmap(name: String): Bitmap? {
         val custom = ModuleStorage.imagePath(this, name, ModuleStorage.KEY_ICON)
         if (custom != null) cachedFile(custom)?.let { return it }
-        val key = "g:$name"
+        val plugin = plugins.firstOrNull { it.name == name }
+        val key = "g:$name:${plugin?.version}"      // после обновления модуля значок рисуется заново
         bitmaps.get(key)?.let { return it }
-        val b = IconFactory.forModule(this, plugins.firstOrNull { it.name == name }, name, 256, false)
+        val b = IconFactory.forModule(this, plugin, name, 256, false)
         bitmaps.put(key, b)
         return b
     }

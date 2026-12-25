@@ -127,11 +127,12 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     private SpeechRecognizer recognizer;
     private boolean listening;              // идёт диктовка (или ждём микрофон гарнитуры)
     private String voiceLang = "ru-RU";
+    private String offlineError;            // почему не сработал офлайн-распознаватель
 
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "KeyboardButton"; }
-    @Override public int getVersion() { return 10; }
+    @Override public int getVersion() { return 11; }
     @Override public String getDescription() {
         return "Кнопка для Gboard: клавиатура, голосовой ввод, буфер обмена, переводчик, выбор клавиатуры";
     }
@@ -693,6 +694,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             return;
         }
         setListening(true);
+        offlineError = null;
         AudioManager am = audio();
         if (btMic && am != null) {
             String err = startBtMic(am);
@@ -728,10 +730,16 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         try {
             final boolean onDevice = tryOnDevice && Build.VERSION.SDK_INT >= 31
                     && SpeechRecognizer.isOnDeviceRecognitionAvailable(svc);
+            if (tryOnDevice && !onDevice) offlineError = "офлайн-распознаватель недоступен";
             if (onDevice) recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(svc);
             else if (SpeechRecognizer.isRecognitionAvailable(svc)) recognizer = SpeechRecognizer.createSpeechRecognizer(svc);
             else { endDictation("на телефоне нет службы распознавания речи"); return; }
             final SpeechRecognizer mine = recognizer;
+            final android.content.Intent ask = new android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLang)
+                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, svc.getPackageName());
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onResults(Bundle results) {
                     if (mine != recognizer) return;
@@ -743,10 +751,19 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                     if (mine != recognizer) return;
                     if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         endDictation("ничего не расслышал");
+                    } else if (onDevice && error == 13 && Build.VERSION.SDK_INT >= 33) {
+                        // язык поддерживается, но не скачан: просим скачать; распознаватель не уничтожаем, чтобы запрос дошёл
+                        mine.triggerModelDownload(ask);
+                        setListening(false);
+                        releaseBtMic();
+                        toast("KeyboardButton: запросил офлайн-пакет " + voiceLang + ". Подтверди загрузку и повтори позже");
                     } else if (onDevice) {
-                        listen(false);       // например, офлайн-пакет языка не скачан
+                        offlineError = "офлайн: код " + error;
+                        listen(false);
                     } else {
-                        endDictation("распознавание не удалось, код " + error);
+                        endDictation("распознавание не удалось, " + (error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                                || error == SpeechRecognizer.ERROR_NETWORK ? "нет сети, " : "") + "код " + error
+                                + (offlineError == null ? "" : "; " + offlineError));
                     }
                 }
                 @Override public void onReadyForSpeech(Bundle params) { buzz(button); }
@@ -757,11 +774,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 @Override public void onPartialResults(Bundle partial) { }
                 @Override public void onEvent(int type, Bundle params) { }
             });
-            recognizer.startListening(new android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLang)
-                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, svc.getPackageName()));
+            recognizer.startListening(ask);
         } catch (Throwable t) {
             endDictation("не удалось начать диктовку: " + t);
         }
