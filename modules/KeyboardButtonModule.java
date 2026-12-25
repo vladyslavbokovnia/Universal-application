@@ -18,9 +18,13 @@ import android.graphics.Typeface;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.util.DisplayMetrics;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -54,7 +58,8 @@ import java.util.Map;
  *  - перетаскивание кнопки — положение запоминается.
  *
  * Как это работает: «клавиатура» скрывает/показывает любую экранную клавиатуру через
- * AccessibilityService.getSoftKeyboardController(); «выбор клавиатуры» открывает системное окно выбора
+ * AccessibilityService.getSoftKeyboardController(); «голосовой ввод» идёт без клавиатуры, через распознавание
+ * речи Android (SpeechRecognizer, по возможности офлайн); «выбор клавиатуры» открывает системное окно выбора
  * способа ввода; остальные функции нажимают соответствующий значок в окне клавиатуры (по подписи значка
  * для доступности — «Голосовой ввод», «Буфер обмена», «Перевод» и т.п.). Подписи зависят от языка и версии
  * Gboard, поэтому в настройках есть «Какие значки видит модуль».
@@ -84,7 +89,6 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     private static final long EVENT_HINT_MS = 4000L;    // сколько доверяем событию «фокус в поле ввода»
 
     // подписи значков (в нижнем регистре, часть слова); Gboard на разных языках и в разных версиях называет их по-разному
-    private static final String[] VOICE_KEYS = {"голосов", "голос", "voice", "микрофон", "microphone", "диктов", "dictat"};
     private static final String[] CLIPBOARD_KEYS = {"буфер", "clipboard"};
     private static final String[] TRANSLATE_KEYS = {"перевод", "перевест", "перекла", "translat"};
 
@@ -114,19 +118,20 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     // Bluetooth-микрофон для голосового ввода (гарнитура по профилю звонков, HFP/SCO)
     private static final long BT_POLL_MS = 150L;
     private static final long BT_CONNECT_MS = 4000L;
-    private static final long BT_WATCH_MS = 2000L;
     private boolean btMic;                  // включать Bluetooth-микрофон перед голосовым вводом
     private String btName = "";             // часть имени гарнитуры; пусто — любая
     private long btTimeoutMs;               // наибольшая длина диктовки, потом микрофон отпускается
     private boolean btActive;               // модуль сейчас держит Bluetooth-микрофон
     private int btSavedMode = AudioManager.MODE_NORMAL;
-    private long btStartedAt;
-    private boolean btImeSeen;              // клавиатура была видна во время диктовки
+
+    private SpeechRecognizer recognizer;
+    private boolean listening;              // идёт диктовка (или ждём микрофон гарнитуры)
+    private String voiceLang = "ru-RU";
 
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "KeyboardButton"; }
-    @Override public int getVersion() { return 9; }
+    @Override public int getVersion() { return 10; }
     @Override public String getDescription() {
         return "Кнопка для Gboard: клавиатура, голосовой ввод, буфер обмена, переводчик, выбор клавиатуры";
     }
@@ -158,6 +163,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
 
     @Override
     public void stop() {
+        cancelDictation();
         releaseBtMic();
         active = false;
         if (main != null) main.removeCallbacksAndMessages(null);
@@ -186,11 +192,12 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 || t == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
             try {
                 AccessibilityNodeInfo src = event.getSource();      // само событие надёжнее поиска по дереву (особенно в WebView)
-                if (src != null && isInputNode(src)) { inputEventAt = SystemClock.uptimeMillis(); evInput++; }
+                if (src != null && src.isFocused() && isInputNode(src)) { inputEventAt = SystemClock.uptimeMillis(); evInput++; }
             } catch (Throwable ignored) { }
         }
         if (t == AccessibilityEvent.TYPE_WINDOWS_CHANGED || t == AccessibilityEvent.TYPE_VIEW_FOCUSED
                 || t == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || t == AccessibilityEvent.TYPE_VIEW_CLICKED
                 || t == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
             main.removeCallbacks(visibilityTask);
             main.postDelayed(visibilityTask, VISIBILITY_DEBOUNCE_MS);
@@ -227,6 +234,8 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         btName = sp.getString("bt_mic_name", "");
         if (btName == null) btName = "";
         btName = btName.trim().toLowerCase();
+        voiceLang = sp.getString("voice_lang", "ru-RU");
+        voiceLang = voiceLang == null || voiceLang.trim().length() == 0 ? "ru-RU" : voiceLang.trim();
         btTimeoutMs = clamp(sp.getInt("bt_mic_timeout", 90), 15, 600) * 1000L;
     }
 
@@ -331,14 +340,15 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.slider("button_size", "📏 Размер кнопки", "dp", 32, 96, 4, 52));
         l.add(SettingItem.slider("button_alpha", "🌫 Непрозрачность кнопки", "%", 20, 100, 5, 55));
         l.add(SettingItem.choice("visibility", "👁 Когда показывать", "",
-                Arrays.asList("Всегда", "Только когда есть поле ввода или клавиатура"), 0));
+                Arrays.asList("Всегда", "Как клавиатура: только когда поле ввода активно"), 0));
         l.add(SettingItem.toggle("haptic", "📳 Виброотклик", "При долгом нажатии", true));
         l.add(SettingItem.slider("menu_timeout", "⏱ Автозакрытие меню, сек", "", 2, 15, 1, 6));
         l.add(SettingItem.section("🎙 Микрофон для голосового ввода"));
+        l.add(SettingItem.text("voice_lang", "🌐 Язык диктовки", "Например ru-RU, uk-UA, en-US", "ru-RU"));
         l.add(SettingItem.choice("voice_mic", "🎙 Микрофон", "Bluetooth: перед голосовым вводом включается микрофон гарнитуры (как при звонке)",
                 Arrays.asList("Обычный (телефона)", "Bluetooth-гарнитура"), 0));
         l.add(SettingItem.text("bt_mic_name", "🏷 Имя гарнитуры", "Часть имени из списка Bluetooth; пусто — любая подключённая", ""));
-        l.add(SettingItem.slider("bt_mic_timeout", "⏱ Держать микрофон не дольше, сек", "Потом он отпускается, даже если клавиатура открыта", 15, 600, 15, 90));
+        l.add(SettingItem.slider("bt_mic_timeout", "⏱ Держать микрофон не дольше, сек", "Отпускается после диктовки, но не позже этого срока", 15, 600, 15, 90));
         l.add(SettingItem.action("bt_mic_test", "🔍 Какие гарнитуры видит модуль", "Список микрофонов для звонков и какой из них выбран"));
         l.add(SettingItem.section("🧪 Проверка"));
         l.add(SettingItem.action("diag", "🔍 Какие значки видит модуль", "Подписи кнопок в окне клавиатуры; открой клавиатуру и нажми"));
@@ -381,7 +391,10 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(Color.WHITE);
-        Icons.draw(c, F_KEYBOARD, size / 2f, size / 2f, size * 0.8f, Color.WHITE, p);
+        p.setStyle(Paint.Style.STROKE);       // клавиатура в кружке: у другого модуля значок — просто клавиатура
+        p.setStrokeWidth(Math.max(1.5f, size * 0.06f));
+        c.drawCircle(size / 2f, size / 2f, size * 0.45f, p);
+        Icons.draw(c, F_KEYBOARD, size / 2f, size / 2f, size * 0.52f, Color.WHITE, p);
         return b;
     }
 
@@ -505,6 +518,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             AccessibilityNodeInfo root = svc.getRootInActiveWindow();
             if (root != null) {
                 AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f != null && !isInputNode(f)) f = null;     // WebView без активного поля тоже «в фокусе»
                 if (f == null) f = findInput(root, focusedOnly);
                 if (f != null) return f;
             }
@@ -513,6 +527,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 AccessibilityNodeInfo wr = w.getRoot();
                 if (wr == null) continue;
                 AccessibilityNodeInfo f = wr.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f != null && !isInputNode(f)) f = null;
                 if (f == null) f = findInput(wr, focusedOnly);
                 if (f != null) return f;
             }
@@ -651,7 +666,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
 
     private void runFunction(int f) {
         if (svc == null) return;
-        if (f != F_VOICE) releaseBtMic();
+        if (f != F_VOICE) { cancelDictation(); releaseBtMic(); }
         last = f;
         st.edit().putInt("last", f).apply();
         if (button != null) button.invalidate();
@@ -666,18 +681,121 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
 
     // ---------------------------------------------------------------- Bluetooth-микрофон
 
+    /** Диктовка без клавиатуры. Повторное нажатие — закончить. */
     private void voiceInput() {
-        if (!btMic) { imeAction(VOICE_KEYS, "голосовой ввод"); return; }
-        if (btActive) { btStartedAt = SystemClock.uptimeMillis(); imeAction(VOICE_KEYS, "голосовой ввод"); return; }
-        AudioManager am = audio();
-        if (am == null) { imeAction(VOICE_KEYS, "голосовой ввод"); return; }
-        String err = startBtMic(am);
-        if (err != null) {
-            toast("KeyboardButton: " + err + " — диктую в обычный микрофон");
-            imeAction(VOICE_KEYS, "голосовой ввод");
+        if (listening) {
+            if (recognizer != null) recognizer.stopListening();
+            else { cancelDictation(); releaseBtMic(); }
             return;
         }
-        waitBtMic(am, SystemClock.uptimeMillis());
+        if (svc.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            toast("KeyboardButton: разреши микрофон: Настройки → Приложения → Universal Host → Разрешения");
+            return;
+        }
+        setListening(true);
+        AudioManager am = audio();
+        if (btMic && am != null) {
+            String err = startBtMic(am);
+            if (err == null) { waitBtMic(am, SystemClock.uptimeMillis()); return; }
+            toast("KeyboardButton: " + err + " — диктую в обычный микрофон");
+        }
+        listen(true);
+    }
+
+    private void setListening(boolean on) {
+        listening = on;
+        if (button != null) button.invalidate();
+    }
+
+    private void destroyRecognizer() {
+        SpeechRecognizer r = recognizer;
+        recognizer = null;
+        if (r != null) {
+            try { r.cancel(); } catch (Throwable ignored) { }
+            try { r.destroy(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void cancelDictation() {
+        destroyRecognizer();
+        setListening(false);
+    }
+
+    /** tryOnDevice — сначала офлайн-распознаватель телефона (Android 12+), при неудаче системный (Google). */
+    private void listen(boolean tryOnDevice) {
+        if (!active || !listening) return;
+        destroyRecognizer();
+        try {
+            final boolean onDevice = tryOnDevice && Build.VERSION.SDK_INT >= 31
+                    && SpeechRecognizer.isOnDeviceRecognitionAvailable(svc);
+            if (onDevice) recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(svc);
+            else if (SpeechRecognizer.isRecognitionAvailable(svc)) recognizer = SpeechRecognizer.createSpeechRecognizer(svc);
+            else { endDictation("на телефоне нет службы распознавания речи"); return; }
+            final SpeechRecognizer mine = recognizer;
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onResults(Bundle results) {
+                    if (mine != recognizer) return;
+                    ArrayList<String> l = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    endDictation(null);
+                    if (l != null && !l.isEmpty()) insertText(l.get(0));
+                }
+                @Override public void onError(int error) {
+                    if (mine != recognizer) return;
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        endDictation("ничего не расслышал");
+                    } else if (onDevice) {
+                        listen(false);       // например, офлайн-пакет языка не скачан
+                    } else {
+                        endDictation("распознавание не удалось, код " + error);
+                    }
+                }
+                @Override public void onReadyForSpeech(Bundle params) { buzz(button); }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float rms) { }
+                @Override public void onBufferReceived(byte[] buffer) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onPartialResults(Bundle partial) { }
+                @Override public void onEvent(int type, Bundle params) { }
+            });
+            recognizer.startListening(new android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLang)
+                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, svc.getPackageName()));
+        } catch (Throwable t) {
+            endDictation("не удалось начать диктовку: " + t);
+        }
+    }
+
+    private void endDictation(String problem) {
+        cancelDictation();
+        releaseBtMic();
+        if (problem != null) toast("KeyboardButton: " + problem);
+    }
+
+    /** Вставляет текст в активное поле, не открывая клавиатуру; если поля нет — в буфер обмена. */
+    private void insertText(String said) {
+        AccessibilityNodeInfo f = findInputField(true);
+        if (f != null && !f.isPassword()) {
+            CharSequence cur = f.getText();
+            String old = cur == null || (Build.VERSION.SDK_INT >= 26 && f.isShowingHintText()) ? "" : cur.toString();
+            int a = f.getTextSelectionStart(), b = f.getTextSelectionEnd();
+            if (a < 0 || b < 0 || a > old.length() || b > old.length()) a = b = old.length();
+            String head = old.substring(0, Math.min(a, b));
+            boolean space = head.length() > 0 && !Character.isWhitespace(head.charAt(head.length() - 1));
+            String start = head + (space ? " " : "") + said;
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, start + old.substring(Math.max(a, b)));
+            if (f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                Bundle sel = new Bundle();
+                sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start.length());
+                sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, start.length());
+                f.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
+                return;
+            }
+        }
+        copyToClipboard(said);
+        if (f == null || !f.performAction(AccessibilityNodeInfo.ACTION_PASTE)) toast("KeyboardButton: скопировано в буфер: " + said);
     }
 
     private AudioManager audio() {
@@ -730,8 +848,6 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             return "не удалось включить Bluetooth-микрофон: " + t;
         }
         btActive = true;
-        btImeSeen = false;
-        btStartedAt = SystemClock.uptimeMillis();
         return null;
     }
 
@@ -747,16 +863,16 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     }
 
     private void waitBtMic(final AudioManager am, final long since) {
-        if (!active || !btActive) return;
+        if (!active || !btActive || !listening) return;
         if (btMicReady(am)) {
-            imeAction(VOICE_KEYS, "голосовой ввод");
-            main.postDelayed(btWatch, BT_WATCH_MS);
+            listen(true);
+            main.postDelayed(btWatch, btTimeoutMs);
             return;
         }
         if (SystemClock.uptimeMillis() - since > BT_CONNECT_MS) {
             releaseBtMic();
             toast("KeyboardButton: гарнитура не включила микрофон за " + (BT_CONNECT_MS / 1000) + " с — диктую в обычный микрофон");
-            imeAction(VOICE_KEYS, "голосовой ввод");
+            listen(true);
             return;
         }
         main.postDelayed(new Runnable() {
@@ -764,16 +880,10 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         }, BT_POLL_MS);
     }
 
-    /** Отпускает микрофон, когда клавиатура закрылась или вышло время. */
+    /** Страховка: микрофон гарнитуры не держится дольше заданного срока. */
     private final Runnable btWatch = new Runnable() {
         @Override public void run() {
-            if (!btActive) return;
-            boolean ime = false;
-            try { ime = imeVisible(); } catch (Throwable ignored) { }
-            if (ime) btImeSeen = true;
-            boolean expired = SystemClock.uptimeMillis() - btStartedAt > btTimeoutMs;
-            if (expired || (btImeSeen && !ime)) { releaseBtMic(); return; }
-            if (main != null) main.postDelayed(this, BT_WATCH_MS);
+            if (btActive) endDictation(null);
         }
     };
 
@@ -940,7 +1050,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             float border = Math.max(1.5f, sizePx * 0.025f);
             float r = Math.min(cx, cy) - border;
             bg.setStyle(Paint.Style.FILL);
-            bg.setColor(Color.argb(200, 0, 0, 0));
+            bg.setColor(listening ? Color.argb(230, 211, 47, 47) : Color.argb(200, 0, 0, 0));   // красная — слушаю
             canvas.drawCircle(cx, cy, r, bg);
             line.setStyle(Paint.Style.STROKE);
             line.setColor(Color.WHITE);
