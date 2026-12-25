@@ -88,7 +88,7 @@ public class KeyboardModule implements IPlugin, ISettingsProvider {
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "Keyboard"; }
-    @Override public int getVersion() { return 1; }
+    @Override public int getVersion() { return 2; }
     @Override public String getDescription() { return "Прозрачная клавиатура: RU/UA/EN, сворачивание в кнопку"; }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -440,6 +440,8 @@ public class KeyboardModule implements IPlugin, ISettingsProvider {
             b.add(new Key(T_COLLAPSE, "", null, 1f));
             b.add(new Key(T_ENTER, "", null, 1.4f));
             rows.add(b);
+            // новые клавиши ещё без координат, а onSizeChanged не придёт, если размер вида не изменился
+            if (getWidth() > 0) layoutKeys(getWidth());
             requestLayout();
             invalidate();
         }
