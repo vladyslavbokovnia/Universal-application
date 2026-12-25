@@ -127,12 +127,19 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     private SpeechRecognizer recognizer;
     private boolean listening;              // идёт диктовка (или ждём микрофон гарнитуры)
     private String voiceLang = "ru-RU";
-    private String offlineError;            // почему не сработал офлайн-распознаватель
+    private final List<String> engines = new ArrayList<String>();   // "device", компонент службы или "" (системная)
+    private final StringBuilder voiceErrors = new StringBuilder();
+    private boolean stopRequested;
+    private boolean kbManual, kbSeen;       // клавиатура только по кнопке
+    private int panelAlpha = 75;
+    private String trLang = "en";
+    private View panel;
+    private WindowManager.LayoutParams panelLp;
 
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "KeyboardButton"; }
-    @Override public int getVersion() { return 11; }
+    @Override public int getVersion() { return 12; }
     @Override public String getDescription() {
         return "Кнопка для Gboard: клавиатура, голосовой ввод, буфер обмена, переводчик, выбор клавиатуры";
     }
@@ -152,7 +159,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         active = true;
         repairServiceInfo();
         try {
-            svc.getSoftKeyboardController().setShowMode(AccessibilityService.SHOW_MODE_AUTO);
+            svc.getSoftKeyboardController().setShowMode(kbManual ? AccessibilityService.SHOW_MODE_HIDDEN : AccessibilityService.SHOW_MODE_AUTO);
             sizePx = dp(sizeDp);
             if (!onlyWhenInput) showButton(); else updateVisibility();
             main.postDelayed(raiseTask, 2000L);       // другие модули добавляют окна позже и могут оказаться поверх
@@ -171,6 +178,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         if (svc != null) {
             try { svc.getSoftKeyboardController().setShowMode(AccessibilityService.SHOW_MODE_AUTO); } catch (Throwable ignored) { }
         }
+        closePanel();
         dismissRing();
         hideButton();
         svc = null;
@@ -187,7 +195,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) {
         if (!active || event == null) return;
         evTotal++;
-        if (!onlyWhenInput) return;
+        if (!onlyWhenInput && !kbManual) return;
         int t = event.getEventType();
         if (t == AccessibilityEvent.TYPE_VIEW_FOCUSED || t == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
                 || t == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
@@ -230,6 +238,9 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         alphaPercent = clamp(sp.getInt("button_alpha", 55), 20, 100);
         onlyWhenInput = sp.getInt("visibility", 0) == 1;
         haptic = sp.getBoolean("haptic", true);
+        kbManual = sp.getBoolean("kb_manual", false);
+        panelAlpha = clamp(sp.getInt("panel_alpha", 75), 30, 100);
+        trLang = sp.getString("tr_lang", "en").trim();
         menuTimeoutMs = clamp(sp.getInt("menu_timeout", 6), 2, 15) * 1000L;
         btMic = sp.getInt("voice_mic", 0) == 1;
         btName = sp.getString("bt_mic_name", "");
@@ -344,6 +355,9 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 Arrays.asList("Всегда", "Как клавиатура: только когда поле ввода активно"), 0));
         l.add(SettingItem.toggle("haptic", "📳 Виброотклик", "При долгом нажатии", true));
         l.add(SettingItem.slider("menu_timeout", "⏱ Автозакрытие меню, сек", "", 2, 15, 1, 6));
+        l.add(SettingItem.toggle("kb_manual", "⌨ Клавиатура только по кнопке", "Сама не открывается при касании поля", false));
+        l.add(SettingItem.slider("panel_alpha", "🌫 Непрозрачность окон буфера и перевода", "%", 30, 100, 5, 75));
+        l.add(SettingItem.text("tr_lang", "🔤 Переводить на", "en, uk, de…; текст на этом языке переводится на ru", "en"));
         l.add(SettingItem.section("🎙 Микрофон для голосового ввода"));
         l.add(SettingItem.text("voice_lang", "🌐 Язык диктовки", "Например ru-RU, uk-UA, en-US", "ru-RU"));
         l.add(SettingItem.choice("voice_mic", "🎙 Микрофон", "Bluetooth: перед голосовым вводом включается микрофон гарнитуры (как при звонке)",
@@ -448,6 +462,10 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     }
 
     private void updateVisibility() {
+        if (kbManual && svc.getSoftKeyboardController().getShowMode() == AccessibilityService.SHOW_MODE_AUTO) {
+            if (imeVisible()) kbSeen = true;
+            else if (kbSeen) { kbSeen = false; svc.getSoftKeyboardController().setShowMode(AccessibilityService.SHOW_MODE_HIDDEN); }
+        }
         boolean want = !onlyWhenInput || inputActive();
         if (want && !buttonShown) {
             showButton();
@@ -673,8 +691,8 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         if (button != null) button.invalidate();
         switch (f) {
             case F_VOICE: voiceInput(); break;
-            case F_CLIPBOARD: imeAction(CLIPBOARD_KEYS, "буфер обмена"); break;
-            case F_TRANSLATE: imeAction(TRANSLATE_KEYS, "переводчик"); break;
+            case F_CLIPBOARD: openPanel(false); break;
+            case F_TRANSLATE: openPanel(true); break;
             case F_PICKER: showPicker(); break;
             default: toggleKeyboard(); break;
         }
@@ -685,6 +703,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     /** Диктовка без клавиатуры. Повторное нажатие — закончить. */
     private void voiceInput() {
         if (listening) {
+            stopRequested = true;
             if (recognizer != null) recognizer.stopListening();
             else { cancelDictation(); releaseBtMic(); }
             return;
@@ -694,14 +713,13 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             return;
         }
         setListening(true);
-        offlineError = null;
         AudioManager am = audio();
         if (btMic && am != null) {
             String err = startBtMic(am);
             if (err == null) { waitBtMic(am, SystemClock.uptimeMillis()); return; }
             toast("KeyboardButton: " + err + " — диктую в обычный микрофон");
         }
-        listen(true);
+        startEngines();
     }
 
     private void setListening(boolean on) {
@@ -723,17 +741,40 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         setListening(false);
     }
 
-    /** tryOnDevice — сначала офлайн-распознаватель телефона (Android 12+), при неудаче системный (Google). */
-    private void listen(boolean tryOnDevice) {
+    /** Все распознаватели телефона: прошлый удачный, офлайн Android, службы Google, остальные. */
+    private List<String> findEngines() {
+        List<String> out = new ArrayList<String>();
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(svc)) out.add("device");
+        int google = out.size();
+        for (android.content.pm.ResolveInfo ri : svc.getPackageManager()
+                .queryIntentServices(new android.content.Intent("android.speech.RecognitionService"), 0)) {
+            String c = ri.serviceInfo.packageName + "/" + ri.serviceInfo.name;
+            if (c.startsWith("com.google.")) out.add(google++, c); else out.add(c);
+        }
+        out.add("");
+        String good = st.getString("recognizer", null);
+        if (good != null && out.remove(good)) out.add(0, good);
+        return out;
+    }
+
+    private void startEngines() {
+        stopRequested = false;
+        voiceErrors.setLength(0);
+        engines.clear();
+        engines.addAll(findEngines());
+        listen(0);
+    }
+
+    private void listen(final int i) {
         if (!active || !listening) return;
         destroyRecognizer();
+        if (i >= engines.size() || stopRequested) { endDictation("распознавание не удалось." + voiceErrors); return; }
+        final String engine = engines.get(i);
+        final String label = engine.equals("device") ? "офлайн Android" : engine.length() == 0 ? "системный" : engine.split("/")[0];
         try {
-            final boolean onDevice = tryOnDevice && Build.VERSION.SDK_INT >= 31
-                    && SpeechRecognizer.isOnDeviceRecognitionAvailable(svc);
-            if (tryOnDevice && !onDevice) offlineError = "офлайн-распознаватель недоступен";
-            if (onDevice) recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(svc);
-            else if (SpeechRecognizer.isRecognitionAvailable(svc)) recognizer = SpeechRecognizer.createSpeechRecognizer(svc);
-            else { endDictation("на телефоне нет службы распознавания речи"); return; }
+            if (engine.equals("device")) recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(svc);
+            else if (engine.length() == 0) recognizer = SpeechRecognizer.createSpeechRecognizer(svc);
+            else recognizer = SpeechRecognizer.createSpeechRecognizer(svc, android.content.ComponentName.unflattenFromString(engine));
             final SpeechRecognizer mine = recognizer;
             final android.content.Intent ask = new android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -744,6 +785,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 @Override public void onResults(Bundle results) {
                     if (mine != recognizer) return;
                     ArrayList<String> l = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    st.edit().putString("recognizer", engine).apply();
                     endDictation(null);
                     if (l != null && !l.isEmpty()) insertText(l.get(0));
                 }
@@ -751,20 +793,15 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                     if (mine != recognizer) return;
                     if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         endDictation("ничего не расслышал");
-                    } else if (onDevice && error == 13 && Build.VERSION.SDK_INT >= 33) {
-                        // язык поддерживается, но не скачан: просим скачать; распознаватель не уничтожаем, чтобы запрос дошёл
-                        mine.triggerModelDownload(ask);
-                        setListening(false);
-                        releaseBtMic();
-                        toast("KeyboardButton: запросил офлайн-пакет " + voiceLang + ". Подтверди загрузку и повтори позже");
-                    } else if (onDevice) {
-                        offlineError = "офлайн: код " + error;
-                        listen(false);
-                    } else {
-                        endDictation("распознавание не удалось, " + (error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
-                                || error == SpeechRecognizer.ERROR_NETWORK ? "нет сети, " : "") + "код " + error
-                                + (offlineError == null ? "" : "; " + offlineError));
+                        return;
                     }
+                    voiceErrors.append('\n').append(label).append(": код ").append(error);
+                    if (error == 13 && Build.VERSION.SDK_INT >= 33) {      // язык не скачан
+                        mine.triggerModelDownload(ask);
+                        recognizer = null;                                 // не уничтожаем, чтобы запрос дошёл
+                        voiceErrors.append(" (запрошена загрузка языка)");
+                    }
+                    next(i + 1);
                 }
                 @Override public void onReadyForSpeech(Bundle params) { buzz(button); }
                 @Override public void onBeginningOfSpeech() { }
@@ -776,14 +813,189 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             });
             recognizer.startListening(ask);
         } catch (Throwable t) {
-            endDictation("не удалось начать диктовку: " + t);
+            voiceErrors.append('\n').append(label).append(": ").append(t);
+            next(i + 1);
         }
+    }
+
+    private void next(final int i) {
+        destroyRecognizer();
+        main.postDelayed(new Runnable() {
+            @Override public void run() { listen(i); }
+        }, 150L);
     }
 
     private void endDictation(String problem) {
         cancelDictation();
         releaseBtMic();
-        if (problem != null) toast("KeyboardButton: " + problem);
+        if (problem == null) return;
+        if (!problem.startsWith("ничего")) { copyToClipboard("KeyboardButton: " + problem); problem += "\n(скопировано в буфер обмена)"; }
+        toast("KeyboardButton: " + problem);
+    }
+
+    // ---------------------------------------------------------------- окна буфера и перевода (без клавиатуры)
+
+    private void closePanel() {
+        if (panel != null && wm != null) {
+            try { wm.removeView(panel); } catch (Throwable ignored) { }
+        }
+        panel = null;
+    }
+
+    private android.widget.TextView row(android.widget.LinearLayout box, String text, final Runnable tap) {
+        android.widget.TextView t = new android.widget.TextView(svc);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(16f);
+        t.setMaxLines(4);
+        t.setPadding(dp(14), dp(10), dp(14), dp(10));
+        if (tap != null) t.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { tap.run(); }
+        });
+        box.addView(t);
+        return t;
+    }
+
+    /** Окно на миг берёт фокус: иначе Android не даёт прочитать буфер обмена. */
+    private void openPanel(final boolean translate) {
+        closePanel();
+        final AccessibilityNodeInfo field = findInputField(true);
+        final android.widget.LinearLayout box = new android.widget.LinearLayout(svc);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(svc);
+        scroll.addView(box);
+        scroll.setBackgroundColor(Color.BLACK);
+        scroll.setAlpha(panelAlpha / 100f);
+        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        panelLp = new WindowManager.LayoutParams(-1, dm.heightPixels * 2 / 5,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
+        panelLp.gravity = android.view.Gravity.BOTTOM;
+        panel = scroll;
+        try { wm.addView(panel, panelLp); } catch (Throwable t) { panel = null; return; }
+        final View mine = panel;
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (panel != mine) return;
+                String clip = readClip();
+                panelLp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;    // фокус возвращается приложению
+                try { wm.updateViewLayout(panel, panelLp); } catch (Throwable ignored) { }
+                row(box, "✕ Закрыть", new Runnable() { @Override public void run() { closePanel(); } });
+                if (translate) fillTranslation(box, field, clip); else fillClipboard(box);
+            }
+        }, 250L);
+    }
+
+    /** Читает буфер и добавляет в историю модуля (скрытое, например пароли, не запоминается). */
+    private String readClip() {
+        try {
+            ClipboardManager cm = (ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData d = cm.getPrimaryClip();
+            if (d == null || d.getItemCount() == 0) return "";
+            CharSequence c = d.getItemAt(0).coerceToText(svc);
+            if (c == null || c.length() == 0) return "";
+            android.os.PersistableBundle x = d.getDescription().getExtras();
+            if (x != null && x.getBoolean("android.content.extra.IS_SENSITIVE")) return c.toString();
+            List<String> h = history();
+            h.remove(c.toString());
+            h.add(0, c.toString());
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (int i = 0; i < h.size() && i < 20; i++) a.put(h.get(i));
+            st.edit().putString("clips", a.toString()).apply();
+            return c.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private List<String> history() {
+        List<String> h = new ArrayList<String>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(st.getString("clips", "[]"));
+            for (int i = 0; i < a.length(); i++) h.add(a.getString(i));
+        } catch (Throwable ignored) { }
+        return h;
+    }
+
+    private void fillClipboard(android.widget.LinearLayout box) {
+        row(box, "🗑 Очистить историю", new Runnable() {
+            @Override public void run() { st.edit().remove("clips").apply(); closePanel(); }
+        });
+        for (final String c : history()) row(box, c, new Runnable() {
+            @Override public void run() { closePanel(); insertText(c); }
+        });
+    }
+
+    private void fillTranslation(final android.widget.LinearLayout box, final AccessibilityNodeInfo field, String clip) {
+        String text = "";
+        boolean whole = false;
+        if (field != null && !field.isPassword() && field.getText() != null
+                && !(Build.VERSION.SDK_INT >= 26 && field.isShowingHintText())) {
+            String all = field.getText().toString();
+            int a = field.getTextSelectionStart(), b = field.getTextSelectionEnd();
+            if (a >= 0 && b >= 0 && a != b && Math.max(a, b) <= all.length()) text = all.substring(Math.min(a, b), Math.max(a, b));
+            else { text = all; whole = all.length() > 0; }
+        }
+        if (text.length() == 0) text = clip;
+        if (text.length() == 0) { row(box, "Нечего переводить: выдели или скопируй текст", null); return; }
+        if (text.length() > 1500) text = text.substring(0, 1500);
+        final String source = text;
+        final boolean replaceAll = whole;
+        final android.widget.TextView out = row(box, "Перевожу…", null);
+        final View mine = panel;
+        new Thread() {
+            @Override public void run() {
+                String done = null, problem = null;
+                try {
+                    String[] res = translateText(source, trLang);
+                    if (res[1].equals(trLang)) res = translateText(source, "ru");
+                    done = res[0];
+                } catch (Throwable t) {
+                    problem = "Не удалось перевести: " + t;
+                }
+                final String result = done, error = problem;
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        if (panel != mine) return;
+                        if (result == null) { out.setText(error); copyToClipboard(error); return; }
+                        out.setText(result);
+                        out.setMaxLines(100);
+                        row(box, "📋 Копировать", new Runnable() {
+                            @Override public void run() { copyToClipboard(result); closePanel(); }
+                        });
+                        row(box, "⤵ Вставить в поле", new Runnable() {
+                            @Override public void run() {
+                                closePanel();
+                                if (replaceAll && field != null) {
+                                    Bundle args = new Bundle();
+                                    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result);
+                                    if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return;
+                                }
+                                insertText(result);
+                            }
+                        });
+                    }
+                });
+            }
+        }.start();
+    }
+
+    /** Открытая веб-точка Google Переводчика. Возвращает {перевод, определённый язык}. */
+    private static String[] translateText(String text, String to) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl="
+                        + java.net.URLEncoder.encode(to, "UTF-8") + "&q=" + java.net.URLEncoder.encode(text, "UTF-8")).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(8000);
+        try {
+            java.util.Scanner in = new java.util.Scanner(c.getInputStream(), "UTF-8").useDelimiter("\\A");
+            org.json.JSONArray j = new org.json.JSONArray(in.hasNext() ? in.next() : "");
+            StringBuilder sb = new StringBuilder();
+            org.json.JSONArray parts = j.getJSONArray(0);
+            for (int i = 0; i < parts.length(); i++) sb.append(parts.getJSONArray(i).getString(0));
+            return new String[]{sb.toString(), j.optString(2)};
+        } finally {
+            c.disconnect();
+        }
     }
 
     /** Вставляет текст в активное поле, не открывая клавиатуру; если поля нет — в буфер обмена. */
@@ -878,14 +1090,14 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     private void waitBtMic(final AudioManager am, final long since) {
         if (!active || !btActive || !listening) return;
         if (btMicReady(am)) {
-            listen(true);
+            startEngines();
             main.postDelayed(btWatch, btTimeoutMs);
             return;
         }
         if (SystemClock.uptimeMillis() - since > BT_CONNECT_MS) {
             releaseBtMic();
             toast("KeyboardButton: гарнитура не включила микрофон за " + (BT_CONNECT_MS / 1000) + " с — диктую в обычный микрофон");
-            listen(true);
+            startEngines();
             return;
         }
         main.postDelayed(new Runnable() {
