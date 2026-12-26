@@ -141,7 +141,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "KeyboardButton"; }
-    @Override public int getVersion() { return 13; }
+    @Override public int getVersion() { return 14; }
     @Override public String getDescription() {
         return "Кнопка для Gboard: клавиатура, голосовой ввод, буфер обмена, переводчик, выбор клавиатуры";
     }
@@ -357,7 +357,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 Arrays.asList("Всегда", "Как клавиатура: только когда поле ввода активно"), 0));
         l.add(SettingItem.toggle("haptic", "📳 Виброотклик", "При долгом нажатии", true));
         l.add(SettingItem.slider("menu_timeout", "⏱ Автозакрытие меню, сек", "", 2, 15, 1, 6));
-        l.add(SettingItem.toggle("kb_manual", "⌨ Клавиатура только по кнопке", "Сама не открывается при касании поля; откроется, если диктовка не получилась", false));
+        l.add(SettingItem.toggle("kb_manual", "⌨ Клавиатура только по кнопке", "Сама не открывается при касании поля; открывается значком клавиатуры в круговом меню", false));
         l.add(SettingItem.text("keys", "🔘 Свои кнопки (через ;)", "⌫, ⌫ слово, Enter, Пробел, Очистить; другое вставляется как текст", DEF_KEYS));
         l.add(SettingItem.slider("panel_alpha", "🌫 Непрозрачность окон буфера и перевода", "%", 30, 100, 5, 75));
         l.add(SettingItem.text("tr_lang", "🔤 Переводить на", "en, uk, de…; текст на этом языке переводится на ru", "en"));
@@ -835,7 +835,6 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         if (problem == null) return;
         if (!problem.startsWith("ничего")) { copyToClipboard("KeyboardButton: " + problem); problem += "\n(скопировано в буфер обмена)"; }
         toast("KeyboardButton: " + problem);
-        if (kbManual && active && findInputField(true) != null) ensureKeyboardShown();   // запасной вариант
     }
 
     // ---------------------------------------------------------------- окна буфера и перевода (без клавиатуры)
@@ -902,12 +901,13 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         }, 250L);
     }
 
+    /** Второй круг вокруг кнопки: свои клавиши из настройки «Свои кнопки». */
     private void openKeys() {
-        android.widget.LinearLayout box = openWindow(findInputField(true), false);
+        closePanel();
         List<String> keys = new ArrayList<String>();
-        for (String k : sp.getString("keys", DEF_KEYS).split(";")) if (k.trim().length() > 0) keys.add(k.trim());
-        keys.add("✕");
-        keyGrid(box, keys);
+        for (String k : sp.getString("keys", DEF_KEYS).split(";")) if (k.trim().length() > 0 && keys.size() < 10) keys.add(k.trim());
+        if (keys.isEmpty()) { toast("KeyboardButton: список «Свои кнопки» пуст"); return; }
+        showRing(keys);
     }
 
     private void keyGrid(android.widget.LinearLayout box, List<String> keys) {
@@ -1424,7 +1424,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 if (dragging) return;
                 longFired = true;
                 buzz(FloatButton.this);
-                showRing();
+                showRing(null);
             }
         };
 
@@ -1493,10 +1493,10 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         @Override public void run() { dismissRing(); }
     };
 
-    private void showRing() {
+    private void showRing(List<String> keys) {
         dismissRing();
         if (svc == null || buttonLp == null) return;
-        ring = new Ring(svc, buttonLp.x + sizePx / 2f, buttonLp.y + sizePx / 2f);
+        ring = new Ring(svc, buttonLp.x + sizePx / 2f, buttonLp.y + sizePx / 2f, keys);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-1, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -1523,13 +1523,18 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         private final float anchorX, anchorY;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float[] px = new float[FUNCTIONS];
-        private final float[] py = new float[FUNCTIONS];
+        private final List<String> keys;        // null — меню функций
+        private final int count;
+        private final float[] px, py;
         private float btn;
         private int pressed = -1;
 
-        Ring(Context c, float anchorX, float anchorY) {
+        Ring(Context c, float anchorX, float anchorY, List<String> keys) {
             super(c);
+            this.keys = keys;
+            count = keys == null ? FUNCTIONS : keys.size();
+            px = new float[count];
+            py = new float[count];
             this.anchorX = anchorX;
             this.anchorY = anchorY;
             line.setStyle(Paint.Style.STROKE);
@@ -1538,12 +1543,12 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             super.onSizeChanged(w, h, ow, oh);
             btn = Math.max(dp(24), sizePx * 0.55f);
-            float radius = sizePx * 0.5f + btn + dp(10);
+            float radius = Math.max(sizePx * 0.5f + btn + dp(10), count * (2 * btn + dp(6)) / 6.283f);
             float extent = radius + btn + dp(4);
             float cx = Math.max(extent, Math.min(w - extent, anchorX));
             float cy = Math.max(extent, Math.min(h - extent, anchorY));
-            for (int i = 0; i < FUNCTIONS; i++) {
-                double a = Math.toRadians(-90.0 + i * 360.0 / FUNCTIONS);      // первая сверху, дальше по часовой
+            for (int i = 0; i < count; i++) {
+                double a = Math.toRadians(-90.0 + i * 360.0 / count);          // первая сверху, дальше по часовой
                 px[i] = cx + (float) Math.cos(a) * radius;
                 py[i] = cy + (float) Math.sin(a) * radius;
             }
@@ -1551,16 +1556,26 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
 
         @Override protected void onDraw(Canvas canvas) {
             canvas.drawColor(Color.argb(40, 0, 0, 0));
-            for (int i = 0; i < FUNCTIONS; i++) {
+            for (int i = 0; i < count; i++) {
                 boolean on = i == pressed;
                 fill.setStyle(Paint.Style.FILL);
                 fill.setColor(on ? Color.WHITE : Color.argb(215, 0, 0, 0));
                 canvas.drawCircle(px[i], py[i], btn, fill);
                 line.setStyle(Paint.Style.STROKE);
                 line.setColor(on ? Color.BLACK : Color.WHITE);
-                line.setStrokeWidth(i == last ? dp(3) : dp(1));        // последняя выбранная функция обведена жирнее
+                line.setStrokeWidth(keys == null && i == last ? dp(3) : dp(1));        // последняя выбранная функция обведена жирнее
                 canvas.drawCircle(px[i], py[i], btn - dp(1), line);
-                Icons.draw(canvas, i, px[i], py[i], btn * 1.3f, on ? Color.BLACK : Color.WHITE, line);
+                if (keys == null) {
+                    Icons.draw(canvas, i, px[i], py[i], btn * 1.3f, on ? Color.BLACK : Color.WHITE, line);
+                } else {
+                    String k = keys.get(i);
+                    fill.setColor(on ? Color.BLACK : Color.WHITE);
+                    fill.setTextAlign(Paint.Align.CENTER);
+                    fill.setTextSize(btn * 0.8f);
+                    float wide = fill.measureText(k);
+                    if (wide > btn * 1.7f) fill.setTextSize(btn * 0.8f * btn * 1.7f / wide);
+                    canvas.drawText(k, px[i], py[i] - (fill.ascent() + fill.descent()) / 2f, fill);
+                }
             }
         }
 
@@ -1568,7 +1583,7 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
             int best = -1;
             float bestD = Float.MAX_VALUE;
             float r = btn + dp(8);
-            for (int i = 0; i < FUNCTIONS; i++) {
+            for (int i = 0; i < count; i++) {
                 float dx = x - px[i], dy = y - py[i], d = dx * dx + dy * dy;
                 if (d <= r * r && d < bestD) { bestD = d; best = i; }
             }
@@ -1585,6 +1600,14 @@ public class KeyboardButtonModule implements IPlugin, ISettingsProvider {
                 }
                 case MotionEvent.ACTION_UP: {
                     int h = hit(e.getX(), e.getY());
+                    if (keys != null && h >= 0) {       // клавиши: меню остаётся для повторных нажатий
+                        pressed = -1;
+                        invalidate();
+                        main.removeCallbacks(dismissRingTask);
+                        main.postDelayed(dismissRingTask, menuTimeoutMs);
+                        press(keys.get(h));
+                        return true;
+                    }
                     dismissRing();
                     if (h >= 0) runFunction(h);
                     return true;
