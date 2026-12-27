@@ -316,7 +316,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
 
     @Override public String getName() { return NAME; }
-    @Override public int getVersion() { return 6; }
+    @Override public int getVersion() { return 7; }
     @Override public String getDescription() {
         return "Геймпад и пульт, мост кнопок в Linux, мост USB (ADB), команды телефона";
     }
@@ -1925,6 +1925,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                 + "  toast ТЕКСТ, notify ЗАГОЛОВОК ТЕКСТ, notify-remove, tts ТЕКСТ\n"
                 + "  clipboard-get, clipboard-set ТЕКСТ, open ССЫЛКА, share ТЕКСТ, download ССЫЛКА\n"
                 + "  contacts, call НОМЕР, call-log [N], sms-list [N], sms-send НОМЕР ТЕКСТ\n"
+                + "  stt [ЯЗЫК]            распознать одну фразу с микрофона (по умолчанию ru-RU)\n"
                 + "  cameras, photo [КАМЕРА], mic-start, mic-stop, wallpaper ФАЙЛ, scan ФАЙЛ\n"
                 + "  perms                 выдать все разрешения через Shizuku\n"
                 + "Пути к файлам — Android (/sdcard/...).\n";
@@ -2188,6 +2189,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                 case "photo": return photo(a.length > 1 ? a[1] : "0");
                 case "mic-start": return micStart();
                 case "mic-stop": return micStop();
+                case "stt": return recognize(a.length > 1 ? a[1] : "ru-RU");
                 case "wallpaper": {
                     java.io.FileInputStream in = new java.io.FileInputStream(a[1]);
                     try { android.app.WallpaperManager.getInstance(c).setStream(in); } finally { in.close(); }
@@ -2293,6 +2295,77 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             if (recorder == null) return "запись не идёт";
             try { recorder.stop(); } finally { recorder.release(); recorder = null; }
             return recording;
+        }
+
+        /** Одна фраза: распознаватели телефона по очереди (офлайн Android, службы Google, остальные, системный). */
+        private synchronized String recognize(String lang) throws Exception {
+            List<String> engines = new ArrayList<String>();
+            if (Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(c)) engines.add("device");
+            int google = engines.size();
+            for (ResolveInfo ri : c.getPackageManager().queryIntentServices(new Intent("android.speech.RecognitionService"), 0)) {
+                String name = ri.serviceInfo.packageName + "/" + ri.serviceInfo.name;
+                if (name.startsWith("com.google.")) engines.add(google++, name); else engines.add(name);
+            }
+            engines.add("");
+            StringBuilder errors = new StringBuilder();
+            for (String engine : engines) {
+                String[] r = listenOnce(engine, lang);
+                if (r[0] != null) return r[0];
+                errors.append('\n').append(engine.length() == 0 ? "системный" : engine.split("/")[0]).append(": ").append(r[1]);
+                if (r[1].startsWith("ничего")) break;     // распознаватель работает, просто тишина
+            }
+            throw new IllegalStateException("распознавание не удалось" + errors);
+        }
+
+        /** {текст, null} или {null, ошибка}. SpeechRecognizer работает только из главного потока. */
+        private String[] listenOnce(final String engine, final String lang) throws Exception {
+            final String[] result = {null, "нет ответа"};
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final android.speech.SpeechRecognizer[] rec = new android.speech.SpeechRecognizer[1];
+            Handler h = new Handler(Looper.getMainLooper());
+            h.post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (engine.equals("device")) rec[0] = android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(c);
+                        else if (engine.length() == 0) rec[0] = android.speech.SpeechRecognizer.createSpeechRecognizer(c);
+                        else rec[0] = android.speech.SpeechRecognizer.createSpeechRecognizer(c, ComponentName.unflattenFromString(engine));
+                        rec[0].setRecognitionListener(new android.speech.RecognitionListener() {
+                            @Override public void onResults(android.os.Bundle b) {
+                                ArrayList<String> l = b == null ? null : b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                                if (l != null && !l.isEmpty()) result[0] = l.get(0); else result[1] = "ничего не расслышал";
+                                latch.countDown();
+                            }
+                            @Override public void onError(int error) {
+                                result[1] = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH
+                                        || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT ? "ничего не расслышал" : "код " + error;
+                                latch.countDown();
+                            }
+                            @Override public void onReadyForSpeech(android.os.Bundle b) {
+                                new ToneGenerator(AudioManager.STREAM_MUSIC, 80).startTone(ToneGenerator.TONE_PROP_BEEP, 150);
+                            }
+                            @Override public void onBeginningOfSpeech() { }
+                            @Override public void onRmsChanged(float v) { }
+                            @Override public void onBufferReceived(byte[] b) { }
+                            @Override public void onEndOfSpeech() { }
+                            @Override public void onPartialResults(android.os.Bundle b) { }
+                            @Override public void onEvent(int t, android.os.Bundle b) { }
+                        });
+                        rec[0].startListening(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, lang)
+                                .putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, c.getPackageName()));
+                    } catch (Throwable t) {
+                        result[1] = String.valueOf(t);
+                        latch.countDown();
+                    }
+                }
+            });
+            try {
+                latch.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                h.post(new Runnable() { @Override public void run() { if (rec[0] != null) rec[0].destroy(); } });
+            }
+            return result;
         }
 
         /** Снимок без предпросмотра. Android может не дать камеру приложению в фоне: тогда вернётся ошибка. */
