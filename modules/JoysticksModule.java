@@ -315,9 +315,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
 
     @Override public String getName() { return NAME; }
-    @Override public int getVersion() { return 5; }
+    @Override public int getVersion() { return 6; }
     @Override public String getDescription() {
-        return "Геймпад и пульт, мост кнопок в Linux, мост USB (ADB)";
+        return "Геймпад и пульт, мост кнопок в Linux, мост USB (ADB), команды телефона";
     }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -336,6 +336,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         ShizukuBridge.addReadyListener(readyCb);
         applyChannels();
         if (prefs.getBoolean("usb_adb", false)) usb.start(context);
+        if (prefs.getBoolean("phone_api", false)) phone.start(context);
         startReader();
         startGrab();
     }
@@ -350,6 +351,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         killProcess();
         stopLinuxServer();
         usb.stop();
+        phone.stop();
         try { if (svc instanceof CoreAccessibilityService) ((CoreAccessibilityService) svc).setMotionCapture(false); } catch (Throwable ignored) { }
         if (main != null) main.removeCallbacksAndMessages(null);
         ctx = null;
@@ -1899,6 +1901,469 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         }
     }
 
+    // ---- команды телефона для Linux (по образцу Termux:API): 127.0.0.1:8766, клиент linux/phone
+
+    private static final String PHONE_INSTALL_CMD = "mkdir -p ~/.local/bin && curl -fsSL "
+            + "https://raw.githubusercontent.com/vladyslavbokovnia/Universal-application/main/linux/phone "
+            + "-o ~/.local/bin/phone && chmod +x ~/.local/bin/phone && ~/.local/bin/phone help";
+
+    private final PhoneApi phone = new PhoneApi();
+
+    /** Один запрос на подключение: строка «API1», строка JSON {"args":[...]}; ответ: код возврата строкой и текст. */
+    private static final class PhoneApi {
+        private static final int PORT = 8766;
+        private static final String HELP = "Приложения (Shizuku, работает с выключенным экраном):\n"
+                + "  sh КОМАНДА            любая команда оболочки Android\n"
+                + "  apps [часть имени]    список пакетов\n"
+                + "  app-start|app-stop|app-kill|app-disable|app-enable ПАКЕТ\n"
+                + "  app-current           приложение на экране\n"
+                + "  screen on|off|status, key КОД, tap X Y, text СТРОКА\n"
+                + "Телефон:\n"
+                + "  battery, device, volume [ПОТОК ЧИСЛО], brightness 0-255, torch on|off, vibrate [мс]\n"
+                + "  wifi [on|off|scan], bluetooth on|off, location, sensors, sensor ИМЯ, ir ЧАСТОТА a,b,c\n"
+                + "  toast ТЕКСТ, notify ЗАГОЛОВОК ТЕКСТ, notify-remove, tts ТЕКСТ\n"
+                + "  clipboard-get, clipboard-set ТЕКСТ, open ССЫЛКА, share ТЕКСТ, download ССЫЛКА\n"
+                + "  contacts, call НОМЕР, call-log [N], sms-list [N], sms-send НОМЕР ТЕКСТ\n"
+                + "  cameras, photo [КАМЕРА], mic-start, mic-stop, wallpaper ФАЙЛ, scan ФАЙЛ\n"
+                + "  perms                 выдать все разрешения через Shizuku\n"
+                + "Пути к файлам — Android (/sdcard/...).\n";
+
+        /** Разрешения, которые выдаются командой pm grant (объявлены в манифесте приложения). */
+        private static final String[] PERMS = {"RECORD_AUDIO", "CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION",
+                "ACCESS_BACKGROUND_LOCATION", "READ_CONTACTS", "WRITE_CONTACTS", "READ_SMS", "SEND_SMS", "RECEIVE_SMS",
+                "READ_CALL_LOG", "WRITE_CALL_LOG", "READ_PHONE_STATE", "CALL_PHONE", "ANSWER_PHONE_CALLS", "READ_CALENDAR",
+                "WRITE_CALENDAR", "BODY_SENSORS", "ACTIVITY_RECOGNITION", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN",
+                "NEARBY_WIFI_DEVICES", "POST_NOTIFICATIONS", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+                "READ_MEDIA_AUDIO", "READ_MEDIA_VIDEO", "READ_MEDIA_IMAGES", "WRITE_SECURE_SETTINGS"};
+
+        volatile String state = "сервер выключен";
+        private volatile ServerSocket server;
+        private Context c;
+        private android.media.MediaRecorder recorder;
+        private String recording;
+        private android.speech.tts.TextToSpeech tts;
+
+        synchronized void start(Context context) {
+            if (server != null) return;
+            c = context;
+            final ServerSocket ss;
+            try {
+                ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 8);
+            } catch (IOException e) {
+                state = "порт " + PORT + " не открылся: " + e.getMessage();
+                return;
+            }
+            server = ss;
+            state = "сервер слушает 127.0.0.1:" + PORT;
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    while (!ss.isClosed()) {
+                        try {
+                            final Socket s = ss.accept();
+                            new Thread(new Runnable() { @Override public void run() { handle(s); } }, "Joysticks-api-client").start();
+                        } catch (IOException e) {
+                            break;
+                        }
+                    }
+                }
+            }, "Joysticks-api");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        synchronized void stop() {
+            ServerSocket ss = server;
+            server = null;
+            try { if (ss != null) ss.close(); } catch (IOException ignored) { }
+            try { if (recorder != null) micStop(); } catch (Throwable ignored) { }
+            if (tts != null) tts.shutdown();
+            tts = null;
+            state = "сервер выключен";
+        }
+
+        private void handle(Socket s) {
+            try {
+                s.setSoTimeout(10000);
+                BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
+                // первая строка отсекает веб-страницы: браузер может обратиться к порту только HTTP-запросом
+                if (!"API1".equals(r.readLine())) return;
+                org.json.JSONArray a = new org.json.JSONObject(r.readLine()).getJSONArray("args");
+                String[] args = new String[a.length()];
+                for (int i = 0; i < args.length; i++) args[i] = a.getString(i);
+                String out;
+                int code = 0;
+                try {
+                    out = command(args);
+                } catch (SecurityException e) {
+                    code = 1;
+                    out = "нет разрешения (phone perms): " + e.getMessage();
+                } catch (IndexOutOfBoundsException e) {
+                    code = 2;
+                    out = "мало аргументов\n" + HELP;
+                } catch (Throwable e) {
+                    code = 1;
+                    out = "ошибка: " + e;
+                }
+                s.getOutputStream().write((code + "\n" + out + "\n").getBytes("UTF-8"));
+            } catch (Throwable ignored) {
+            } finally {
+                try { s.close(); } catch (IOException ignored) { }
+            }
+        }
+
+        private static String join(String[] a, int from) {
+            if (a.length <= from) throw new IndexOutOfBoundsException();
+            StringBuilder sb = new StringBuilder(a[from]);
+            for (int i = from + 1; i < a.length; i++) sb.append(' ').append(a[i]);
+            return sb.toString();
+        }
+
+        private static String quote(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
+
+        private static String shell(String cmd) {
+            im.manus.universalhost.ShizukuResult r = ShizukuBridge.exec(cmd);
+            if (r.getCode() != 0) throw new IllegalStateException("код " + r.getCode() + " " + r.getErr() + " " + r.getOut());
+            return r.getErr().length() == 0 ? r.getOut() : r.getOut() + "\n" + r.getErr();
+        }
+
+        private Object service(String name) {
+            Object o = c.getSystemService(name);
+            if (o == null) throw new IllegalStateException("на этом телефоне нет службы " + name);
+            return o;
+        }
+
+        private void open(Intent i) { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+
+        private String query(android.net.Uri uri, String[] cols, String order, int limit) {
+            android.database.Cursor cur = c.getContentResolver().query(uri, cols, null, null, order);
+            if (cur == null) return "пусто";
+            StringBuilder sb = new StringBuilder();
+            try {
+                for (int n = 0; n < limit && cur.moveToNext(); n++) {
+                    for (int i = 0; i < cur.getColumnCount(); i++) sb.append(i > 0 ? "\t" : "").append(String.valueOf(cur.getString(i)).replace('\n', ' '));
+                    sb.append('\n');
+                }
+            } finally {
+                cur.close();
+            }
+            return sb.toString();
+        }
+
+        private static File outFile(String ext) {
+            File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "UniversalPlugins");
+            dir.mkdirs();
+            return new File(dir, "phone-" + System.currentTimeMillis() + ext);
+        }
+
+        private String command(String[] a) throws Exception {
+            String cmd = a.length == 0 ? "help" : a[0];
+            switch (cmd) {
+                case "help": return HELP;
+                case "sh": return shell(join(a, 1));
+                case "apps": return shell("pm list packages" + (a.length > 1 ? " " + quote(a[1]) : "") + " | sed s/package://");
+                case "app-start": {
+                    Intent i = c.getPackageManager().getLaunchIntentForPackage(a[1]);
+                    if (i == null || i.getComponent() == null) throw new IllegalArgumentException("нет такого приложения");
+                    return shell("am start -n " + quote(i.getComponent().flattenToString()));
+                }
+                case "app-stop": return shell("am force-stop " + quote(a[1]));
+                case "app-kill": return shell("am kill " + quote(a[1]));
+                case "app-disable": return shell("pm disable-user --user 0 " + quote(a[1]));
+                case "app-enable": return shell("pm enable " + quote(a[1]));
+                case "app-current": return shell("dumpsys activity activities | grep -m 2 -E 'ResumedActivity'");
+                case "screen":
+                    if ("status".equals(a[1])) return ((android.os.PowerManager) service(Context.POWER_SERVICE)).isInteractive() ? "on" : "off";
+                    return shell("input keyevent " + ("on".equals(a[1]) ? "224" : "223"));
+                case "key": return shell("input keyevent " + quote(a[1]));
+                case "tap": return shell("input tap " + Integer.parseInt(a[1]) + " " + Integer.parseInt(a[2]));
+                case "text": return shell("input text " + quote(join(a, 1).replace(" ", "%s")));
+                case "brightness": return shell("settings put system screen_brightness " + Integer.parseInt(a[1]));
+                case "bluetooth": return shell("svc bluetooth " + ("on".equals(a[1]) ? "enable" : "disable"));
+                case "battery": {
+                    Intent b = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    return "percent " + b.getIntExtra("level", 0) * 100 / b.getIntExtra("scale", 100)
+                            + "\nplugged " + b.getIntExtra("plugged", 0) + "\nstatus " + b.getIntExtra("status", 0)
+                            + "\ntemperature " + b.getIntExtra("temperature", 0) / 10.0;
+                }
+                case "device": return Build.MANUFACTURER + " " + Build.MODEL + "\nAndroid " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
+                case "volume": {
+                    AudioManager am = (AudioManager) service(Context.AUDIO_SERVICE);
+                    String[] names = {"call", "system", "ring", "music", "alarm", "notification"};
+                    if (a.length > 2) {
+                        int n = java.util.Arrays.asList(names).indexOf(a[1]);
+                        if (n < 0) throw new IllegalArgumentException("поток: call system ring music alarm notification");
+                        am.setStreamVolume(n, Integer.parseInt(a[2]), 0);
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    for (int n = 0; n < names.length; n++) sb.append(names[n]).append(' ').append(am.getStreamVolume(n)).append('/').append(am.getStreamMaxVolume(n)).append('\n');
+                    return sb.toString();
+                }
+                case "torch": {
+                    CameraManager cm = (CameraManager) service(Context.CAMERA_SERVICE);
+                    for (String id : cm.getCameraIdList()) {
+                        if (Boolean.TRUE.equals(cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
+                            cm.setTorchMode(id, "on".equals(a[1]));
+                            return "ok";
+                        }
+                    }
+                    return "нет вспышки";
+                }
+                case "vibrate":
+                    ((android.os.Vibrator) service(Context.VIBRATOR_SERVICE)).vibrate(a.length > 1 ? Long.parseLong(a[1]) : 500L);
+                    return "ok";
+                case "wifi": {
+                    if (a.length > 1 && !"scan".equals(a[1])) return shell("svc wifi " + ("on".equals(a[1]) ? "enable" : "disable"));
+                    android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                    if (a.length == 1) return String.valueOf(wm.getConnectionInfo());
+                    wm.startScan();
+                    StringBuilder sb = new StringBuilder();
+                    for (android.net.wifi.ScanResult r : wm.getScanResults()) sb.append(r.level).append('\t').append(r.BSSID).append('\t').append(r.SSID).append('\n');
+                    return sb.toString();
+                }
+                case "location": return location();
+                case "sensors": {
+                    StringBuilder sb = new StringBuilder();
+                    for (android.hardware.Sensor s : ((android.hardware.SensorManager) service(Context.SENSOR_SERVICE)).getSensorList(android.hardware.Sensor.TYPE_ALL)) sb.append(s.getName()).append('\n');
+                    return sb.toString();
+                }
+                case "sensor": return sensor(join(a, 1));
+                case "ir": {
+                    String[] p = a[2].split(",");
+                    int[] pattern = new int[p.length];
+                    for (int i = 0; i < p.length; i++) pattern[i] = Integer.parseInt(p[i].trim());
+                    ((android.hardware.ConsumerIrManager) service(Context.CONSUMER_IR_SERVICE)).transmit(Integer.parseInt(a[1]), pattern);
+                    return "ok";
+                }
+                case "toast": im.manus.universalhost.HostToast.show(c, join(a, 1), Toast.LENGTH_LONG); return "ok";
+                case "notify": {
+                    android.app.NotificationManager nm = (android.app.NotificationManager) service(Context.NOTIFICATION_SERVICE);
+                    android.app.Notification.Builder b;
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        nm.createNotificationChannel(new android.app.NotificationChannel("phone_api", "Команды Linux", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+                        b = new android.app.Notification.Builder(c, "phone_api");
+                    } else {
+                        b = new android.app.Notification.Builder(c);
+                    }
+                    nm.notify(8766, b.setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(a[1]).setContentText(join(a, 2)).build());
+                    return "ok";
+                }
+                case "notify-remove": ((android.app.NotificationManager) service(Context.NOTIFICATION_SERVICE)).cancel(8766); return "ok";
+                case "tts": return speak(join(a, 1));
+                case "clipboard-get": {
+                    ClipData d = ((ClipboardManager) service(Context.CLIPBOARD_SERVICE)).getPrimaryClip();
+                    return d == null || d.getItemCount() == 0 ? "пусто (Android 10+ отдаёт буфер только текущей клавиатуре)" : String.valueOf(d.getItemAt(0).coerceToText(c));
+                }
+                case "clipboard-set": ((ClipboardManager) service(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("phone", join(a, 1))); return "ok";
+                case "open": open(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(a[1]))); return "ok";
+                case "share": open(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, join(a, 1)), null)); return "ok";
+                case "download": {
+                    android.net.Uri u = android.net.Uri.parse(a[1]);
+                    String name = u.getLastPathSegment() == null ? "download" : u.getLastPathSegment();
+                    ((android.app.DownloadManager) service(Context.DOWNLOAD_SERVICE)).enqueue(new android.app.DownloadManager.Request(u)
+                            .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name));
+                    return "Download/" + name;
+                }
+                case "contacts": return query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        new String[]{"display_name", "data1"}, "display_name", 5000);
+                case "sms-list": return query(android.net.Uri.parse("content://sms"), new String[]{"date", "type", "address", "body"},
+                        "date DESC", a.length > 1 ? Integer.parseInt(a[1]) : 20);
+                case "call-log": return query(android.provider.CallLog.Calls.CONTENT_URI, new String[]{"date", "type", "number", "duration"},
+                        "date DESC", a.length > 1 ? Integer.parseInt(a[1]) : 20);
+                case "sms-send": {
+                    android.telephony.SmsManager sm = android.telephony.SmsManager.getDefault();
+                    sm.sendMultipartTextMessage(a[1], null, sm.divideMessage(join(a, 2)), null, null);
+                    return "отправлено в очередь";
+                }
+                case "call": return shell("am start -a android.intent.action.CALL -d " + quote("tel:" + android.net.Uri.encode(a[1])));
+                case "cameras": {
+                    CameraManager cm = (CameraManager) service(Context.CAMERA_SERVICE);
+                    StringBuilder sb = new StringBuilder();
+                    for (String id : cm.getCameraIdList()) sb.append(id).append(' ').append(Integer.valueOf(0).equals(cm.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.LENS_FACING)) ? "front" : "back").append('\n');
+                    return sb.toString();
+                }
+                case "photo": return photo(a.length > 1 ? a[1] : "0");
+                case "mic-start": return micStart();
+                case "mic-stop": return micStop();
+                case "wallpaper": {
+                    java.io.FileInputStream in = new java.io.FileInputStream(a[1]);
+                    try { android.app.WallpaperManager.getInstance(c).setStream(in); } finally { in.close(); }
+                    return "ok";
+                }
+                case "scan": android.media.MediaScannerConnection.scanFile(c, new String[]{a[1]}, null, null); return "ok";
+                case "perms": return grantAll();
+                default: throw new IllegalArgumentException("нет такой команды, см. help");
+            }
+        }
+
+        /** Только из фонового потока: выдаёт всё, что можно выдать от имени оболочки. */
+        String grantAll() {
+            if (!ShizukuBridge.hasPermission()) return "Shizuku не запущен или нет разрешения";
+            String pkg = c.getPackageName();
+            StringBuilder failed = new StringBuilder();
+            for (String p : PERMS) {
+                if (ShizukuBridge.exec("pm grant " + pkg + " android.permission." + p).getCode() != 0) failed.append(' ').append(p);
+            }
+            for (String op : new String[]{"MANAGE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW", "WRITE_SETTINGS", "GET_USAGE_STATS"}) {
+                if (ShizukuBridge.exec("appops set " + pkg + " " + op + " allow").getCode() != 0) failed.append(' ').append(op);
+            }
+            return failed.length() == 0 ? "все разрешения выданы" : "не выданы (нет в этой версии Android или в APK):" + failed;
+        }
+
+        private String location() throws Exception {
+            final android.location.LocationManager lm = (android.location.LocationManager) service(Context.LOCATION_SERVICE);
+            final android.location.Location[] got = new android.location.Location[1];
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            android.location.LocationListener listener = new android.location.LocationListener() {
+                @Override public void onLocationChanged(android.location.Location l) { got[0] = l; latch.countDown(); }
+                @Override public void onStatusChanged(String p, int s, android.os.Bundle b) { }
+                @Override public void onProviderEnabled(String p) { }
+                @Override public void onProviderDisabled(String p) { }
+            };
+            List<String> providers = lm.getProviders(true);
+            for (String p : providers) lm.requestLocationUpdates(p, 0, 0, listener, Looper.getMainLooper());
+            try {
+                latch.await(20, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                lm.removeUpdates(listener);
+            }
+            android.location.Location l = got[0];
+            for (String p : providers) if (l == null) l = lm.getLastKnownLocation(p);
+            if (l == null) return "местоположение не получено";
+            return "latitude " + l.getLatitude() + "\nlongitude " + l.getLongitude() + "\naccuracy " + l.getAccuracy()
+                    + "\nage_s " + (System.currentTimeMillis() - l.getTime()) / 1000;
+        }
+
+        private String sensor(String name) throws Exception {
+            android.hardware.SensorManager sm = (android.hardware.SensorManager) service(Context.SENSOR_SERVICE);
+            for (android.hardware.Sensor s : sm.getSensorList(android.hardware.Sensor.TYPE_ALL)) {
+                if (!s.getName().toLowerCase().contains(name.toLowerCase())) continue;
+                final float[][] got = new float[1][];
+                final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                android.hardware.SensorEventListener l = new android.hardware.SensorEventListener() {
+                    @Override public void onSensorChanged(android.hardware.SensorEvent e) { got[0] = e.values.clone(); latch.countDown(); }
+                    @Override public void onAccuracyChanged(android.hardware.Sensor x, int y) { }
+                };
+                sm.registerListener(l, s, android.hardware.SensorManager.SENSOR_DELAY_NORMAL, new Handler(Looper.getMainLooper()));
+                try {
+                    latch.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } finally {
+                    sm.unregisterListener(l);
+                }
+                return s.getName() + " " + java.util.Arrays.toString(got[0]);
+            }
+            return "нет такого датчика, см. sensors";
+        }
+
+        private String speak(String text) throws Exception {
+            if (tts == null) {
+                final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                tts = new android.speech.tts.TextToSpeech(c, new android.speech.tts.TextToSpeech.OnInitListener() {
+                    @Override public void onInit(int status) { latch.countDown(); }
+                });
+                latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            return tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "phone") == 0 ? "ok" : "синтезатор не готов";
+        }
+
+        private synchronized String micStart() throws Exception {
+            if (recorder != null) return "запись уже идёт: " + recording;
+            android.media.MediaRecorder r = new android.media.MediaRecorder();
+            String file = outFile(".m4a").getPath();
+            try {
+                r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+                r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+                r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+                r.setOutputFile(file);
+                r.prepare();
+                r.start();
+            } catch (Exception e) {
+                r.release();
+                throw e;
+            }
+            recorder = r;
+            recording = file;
+            return file;
+        }
+
+        private synchronized String micStop() {
+            if (recorder == null) return "запись не идёт";
+            try { recorder.stop(); } finally { recorder.release(); recorder = null; }
+            return recording;
+        }
+
+        /** Снимок без предпросмотра. Android может не дать камеру приложению в фоне: тогда вернётся ошибка. */
+        private synchronized String photo(String id) throws Exception {
+            CameraManager cm = (CameraManager) service(Context.CAMERA_SERVICE);
+            android.util.Size best = null;
+            for (android.util.Size s : cm.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    .getOutputSizes(android.graphics.ImageFormat.JPEG)) {
+                if (best == null || (long) s.getWidth() * s.getHeight() > (long) best.getWidth() * best.getHeight()) best = s;
+            }
+            android.os.HandlerThread ht = new android.os.HandlerThread("Joysticks-photo");
+            ht.start();
+            final Handler h = new Handler(ht.getLooper());
+            final android.media.ImageReader reader = android.media.ImageReader.newInstance(best.getWidth(), best.getHeight(), android.graphics.ImageFormat.JPEG, 2);
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final String[] result = {"камера не ответила"};
+            final android.hardware.camera2.CameraDevice[] dev = new android.hardware.camera2.CameraDevice[1];
+            final File file = outFile(".jpg");
+            reader.setOnImageAvailableListener(new android.media.ImageReader.OnImageAvailableListener() {
+                @Override public void onImageAvailable(android.media.ImageReader r) {
+                    try {
+                        android.media.Image img = r.acquireNextImage();
+                        java.nio.ByteBuffer b = img.getPlanes()[0].getBuffer();
+                        byte[] data = new byte[b.remaining()];
+                        b.get(data);
+                        img.close();
+                        java.io.FileOutputStream o = new java.io.FileOutputStream(file);
+                        try { o.write(data); } finally { o.close(); }
+                        result[0] = file.getPath();
+                    } catch (Exception e) {
+                        result[0] = "ошибка: " + e;
+                    }
+                    latch.countDown();
+                }
+            }, h);
+            try {
+                cm.openCamera(id, new android.hardware.camera2.CameraDevice.StateCallback() {
+                    @Override public void onOpened(final android.hardware.camera2.CameraDevice d) {
+                        dev[0] = d;
+                        try {
+                            d.createCaptureSession(java.util.Collections.singletonList(reader.getSurface()),
+                                    new android.hardware.camera2.CameraCaptureSession.StateCallback() {
+                                        @Override public void onConfigured(android.hardware.camera2.CameraCaptureSession s) {
+                                            try {
+                                                android.hardware.camera2.CaptureRequest.Builder q = d.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_STILL_CAPTURE);
+                                                q.addTarget(reader.getSurface());
+                                                s.capture(q.build(), null, h);
+                                            } catch (Exception e) {
+                                                result[0] = "ошибка: " + e;
+                                                latch.countDown();
+                                            }
+                                        }
+                                        @Override public void onConfigureFailed(android.hardware.camera2.CameraCaptureSession s) { latch.countDown(); }
+                                    }, h);
+                        } catch (Exception e) {
+                            result[0] = "ошибка: " + e;
+                            latch.countDown();
+                        }
+                    }
+                    @Override public void onDisconnected(android.hardware.camera2.CameraDevice d) { d.close(); latch.countDown(); }
+                    @Override public void onError(android.hardware.camera2.CameraDevice d, int error) { result[0] = "ошибка камеры " + error; d.close(); latch.countDown(); }
+                }, h);
+                latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                if (dev[0] != null) dev[0].close();
+                reader.close();
+                ht.quitSafely();
+            }
+            return result[0];
+        }
+    }
+
     // ---- перенос настроек из прежних модулей «BtRemote» и «Gamepad» (один раз; сами они не меняются)
 
     private static void copyPref(SharedPreferences.Editor ed, String k, Object v) {
@@ -2826,6 +3291,42 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             }));
             note(c, fold(c, ub, "❓ Как подключить"), USB_HELP);
 
+            LinearLayout pa = fold(c, "📱 Команды телефона");
+            final TextView paState = note(c, pa, phone.state);
+            final TextView[] on = new TextView[1];
+            on[0] = diagButton(c, phoneLabel(), new OnClickListener() {
+                @Override public void onClick(View v) {
+                    boolean enable = !prefs.getBoolean("phone_api", false);
+                    prefs.edit().putBoolean("phone_api", enable).apply();
+                    if (enable && ctx != null) phone.start(ctx); else phone.stop();
+                    on[0].setText(phoneLabel());
+                    paState.setText(phone.state);
+                }
+            });
+            pa.addView(on[0]);
+            pa.addView(diagButton(c, "🔑 Выдать все разрешения (Shizuku)", new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (ctx == null) return;
+                    if (!prefs.getBoolean("phone_api", false)) { paState.setText("Сначала включите команды телефона"); return; }
+                    paState.setText("Выдаю…");
+                    new Thread(new Runnable() {
+                        @Override public void run() {
+                            final String result = phone.grantAll();
+                            post(new Runnable() { @Override public void run() { paState.setText(result); } });
+                        }
+                    }, "Joysticks-perms").start();
+                }
+            }));
+            pa.addView(diagButton(c, "📋 Скопировать команду установки", new OnClickListener() {
+                @Override public void onClick(View v) {
+                    ((ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE))
+                            .setPrimaryClip(ClipData.newPlainText("phone", PHONE_INSTALL_CMD));
+                    im.manus.universalhost.HostToast.show(getContext(), "Команда скопирована", Toast.LENGTH_SHORT);
+                }
+            }));
+            note(c, fold(c, pa, "❓ Список команд"), "В Linux: phone КОМАНДА\n" + PhoneApi.HELP
+                    + "\nПока сервер включён, команды может отправить любое приложение этого телефона.");
+
             fold(c, "🔬 Диагностика кнопок").addView(diagView(c));
             applyTab();
         }
@@ -2861,6 +3362,10 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
 
         private String adbLabel() {
             return prefs.getBoolean("usb_adb", false) ? "✓ ADB по USB: включён" : "○ ADB по USB: выключен";
+        }
+
+        private String phoneLabel() {
+            return prefs.getBoolean("phone_api", false) ? "✓ Команды телефона: включены" : "○ Команды телефона: выключены";
         }
 
         private void refreshUsb() {

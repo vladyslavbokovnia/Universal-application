@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Команды телефона из Linux: модуль Joysticks, «Команды телефона». phone help — список."""
+import json
+import socket
+import sys
+
+try:
+    s = socket.create_connection(("127.0.0.1", 8766), timeout=120)
+except OSError as e:
+    sys.exit("нет связи: включите «Команды телефона» в модуле Joysticks (%s)" % e)
+s.sendall(("API1\n" + json.dumps({"args": sys.argv[1:]}) + "\n").encode())
+data = b""
+while chunk := s.recv(65536):
+    data += chunk
+code, _, out = data.decode(errors="replace").partition("\n")
+sys.stdout.write(out)
+sys.exit(int(code) if code.isdigit() else 1)
