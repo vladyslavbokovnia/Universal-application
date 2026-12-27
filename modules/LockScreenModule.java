@@ -224,7 +224,7 @@ public class LockScreenModule implements IPlugin, ISettingsProvider {
         Canvas cv = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         float s = size;
-        p.setColor(Color.rgb(90, 110, 160));
+        p.setColor(Color.WHITE);
         cv.drawRoundRect(s * 0.28f, s * 0.44f, s * 0.72f, s * 0.84f, s * 0.06f, s * 0.06f, p);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(s * 0.07f);

@@ -364,12 +364,12 @@ public class Browser implements IPlugin, ISettingsProvider {
         Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xFF1E88E5);
+        p.setColor(Color.BLACK);
         c.drawRoundRect(new android.graphics.RectF(0, 0, px, px), px * 0.22f, px * 0.22f, p);
         p.setStyle(Paint.Style.STROKE);
         p.setColor(Color.WHITE);
         p.setStrokeWidth(px * 0.06f);
-        float cx = px / 2f, cy = px / 2f, r = px * 0.3f;
+        float cx = px / 2f, cy = px / 2f, r = px * 0.38f;
         c.drawCircle(cx, cy, r, p);
         c.drawOval(new android.graphics.RectF(cx - r * 0.45f, cy - r, cx + r * 0.45f, cy + r), p);
         c.drawLine(cx - r, cy, cx + r, cy, p);

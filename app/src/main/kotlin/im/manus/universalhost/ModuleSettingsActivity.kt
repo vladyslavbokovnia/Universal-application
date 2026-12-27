@@ -202,7 +202,7 @@ class ModuleSettingsActivity : Activity() {
 
         // включатель модуля: тот же логотип без переключателя; место в списке не меняется
         val enabled = switchTile("⏻ Модуль включён", "Выключенный модуль не запускается",
-            ModuleStorage.isEnabled(this, target), 72) { on ->
+            ModuleStorage.isEnabled(this, target), 72, true) { on ->
             ModuleStorage.setEnabled(this, target, on)
             CoreAccessibilityService.instance?.refreshPlugins()
         }
@@ -694,18 +694,23 @@ class ModuleSettingsActivity : Activity() {
      * Включатель без переключателя: только крупный логотип. Включено — логотип яркий, выключено — тусклый.
      * Нажатие озвучивает название и состояние, долгое нажатие переключает.
      */
-    private fun switchTile(title: String, summary: String, checked: Boolean, sizeDp: Int, onChange: (Boolean) -> Unit): View {
+    private fun switchTile(title: String, summary: String, checked: Boolean, sizeDp: Int, crossOff: Boolean = false, onChange: (Boolean) -> Unit): View {
         var state = checked
         val say: () -> String = {
             plain(title) + (if (summary.isNotEmpty()) ". $summary" else "") +
                 ". " + (if (state) "Включено" else "Выключено")
         }
         val tile = logoView(title, sizeDp, say)
-        tile.alpha = if (state) 1f else OFF_ALPHA
+        // выключенный модуль перечёркнут, выключенная настройка притушена
+        fun paintState() {
+            if (crossOff) tile.foreground = if (state) null else CrossDrawable()
+            else tile.alpha = if (state) 1f else OFF_ALPHA
+        }
+        paintState()
         says[tile] = say
         toggles[tile] = {
             state = !state
-            tile.alpha = if (state) 1f else OFF_ALPHA
+            paintState()
             onChange(state)
             speak(plain(title) + ". " + (if (state) "Включено" else "Выключено"))
         }
@@ -1143,4 +1148,12 @@ class ModuleSettingsActivity : Activity() {
         }
         build()
     }
+}
+
+private class CrossDrawable : android.graphics.drawable.Drawable() {
+    override fun draw(canvas: android.graphics.Canvas) = IconFactory.drawCross(canvas, android.graphics.RectF(bounds))
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }

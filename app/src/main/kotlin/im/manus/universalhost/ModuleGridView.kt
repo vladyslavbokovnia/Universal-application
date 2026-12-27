@@ -30,7 +30,6 @@ import kotlin.math.min
 class ModuleGridView(context: Context) : ViewGroup(context) {
 
     private companion object {
-        const val DIM_ALPHA = 128   // выключенный модуль: виден на чёрном экране, но тусклее включённого
         const val DOUBLE_TAP_MS = 400L   // окно двойного тапа: открытие по одному тапу ждёт его конца
     }
 
@@ -38,9 +37,12 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
         val id: String,
         val isFolder: Boolean,
         val icons: List<Bitmap?>,
-        val dimmed: Boolean,
+        /** Всё выключено: вся ячейка перечёркнута. */
+        val off: Boolean,
         /** Папка с собственной картинкой рисуется одним большим значком. */
-        val single: Boolean
+        val single: Boolean,
+        /** В папке: какие из маленьких значков выключены. */
+        val offIcons: List<Boolean> = emptyList()
     )
 
     interface Listener {
@@ -367,15 +369,11 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
 
         override fun onDraw(canvas: Canvas) {
             val c = cell ?: return
-            val a = if (c.dimmed) DIM_ALPHA else 255
             val w = width.toFloat()
             val h = height.toFloat()
-            bmp.alpha = a
-
             // рамок у значков нет; кольцо рисуется только на цели слияния во время перетаскивания
             if (highlight) {
                 ring.color = Color.WHITE
-                ring.alpha = a
                 ring.strokeWidth = 3f * density
                 val half = ring.strokeWidth / 2f
                 rect.set(half, half, w - half, h - half)
@@ -392,9 +390,12 @@ class ModuleGridView(context: Context) : ViewGroup(context) {
                 for (k in 0 until min(4, c.icons.size)) {
                     val l = pad + (k % 2) * (slot + gap)
                     val t = pad + (k / 2) * (slot + gap)
-                    drawFit(canvas, c.icons[k], RectF(l, t, l + slot, t + slot))
+                    val area = RectF(l, t, l + slot, t + slot)
+                    drawFit(canvas, c.icons[k], area)
+                    if (!c.off && c.offIcons.getOrNull(k) == true) IconFactory.drawCross(canvas, area)
                 }
             }
+            if (c.off) IconFactory.drawCross(canvas, RectF(0f, 0f, w, h))
         }
     }
 }

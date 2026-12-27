@@ -863,5 +863,24 @@ public class VoiceModule implements IPlugin, ISettingsProvider, IMainViewProvide
         if (engine != null) applySettings();
     }
 
-    @Override public Bitmap createIcon(int sizePx) { return null; }
+    @Override public Bitmap createIcon(int size) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float s = size / 96f;
+        c.scale(s, s);                                   // дальше координаты в сетке 96×96
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        p.setStrokeWidth(6f);
+        p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        c.drawRoundRect(new android.graphics.RectF(10, 16, 86, 68), 16, 16, p);   // реплика со звуком
+        c.drawLine(28, 68, 22, 84, p);
+        c.drawLine(22, 84, 44, 68, p);
+        c.drawLine(30, 36, 30, 48, p);
+        c.drawLine(42, 28, 42, 56, p);
+        c.drawLine(54, 34, 54, 50, p);
+        c.drawLine(66, 30, 66, 54, p);
+        return b;
+    }
 }

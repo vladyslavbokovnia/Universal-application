@@ -41,7 +41,7 @@ new file mode 100644
 +    @Override public void stop() { seq++; }
 +    @Override public void onAccessibilityEvent(AccessibilityEvent e, AccessibilityService s) { }
 +    @Override public Object execute(Map<String, ?> d) { return null; }
-+    @Override public Bitmap createIcon(int size) { return null; }
++    @Override public Bitmap createIcon(int size) { Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888); android.graphics.Canvas c = new android.graphics.Canvas(b); c.scale(size / 96f, size / 96f); android.graphics.Paint p = new android.graphics.Paint(1); p.setColor(-1); p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(6); p.setStrokeCap(android.graphics.Paint.Cap.ROUND); c.drawCircle(40, 40, 28, p); c.drawLine(61, 61, 84, 84, p); p.setStyle(android.graphics.Paint.Style.FILL); android.graphics.Path t = new android.graphics.Path(); t.moveTo(32, 26); t.lineTo(32, 54); t.lineTo(55, 40); t.close(); c.drawPath(t, p); return b; }
 +
 +    private static Object player() { return System.getProperties().get("manus.audioplayer.live"); }
 +

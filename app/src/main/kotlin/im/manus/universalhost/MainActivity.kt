@@ -404,7 +404,8 @@ class MainActivity : Activity() {
                 if (custom != null) {
                     ModuleGridView.Cell(c.id, true, listOf(cachedFile(custom)), !enabled, true)
                 } else {
-                    ModuleGridView.Cell(c.id, true, c.members.take(4).map { moduleBitmap(it) }, !enabled, false)
+                    ModuleGridView.Cell(c.id, true, c.members.take(4).map { moduleBitmap(it) }, !enabled, false,
+                        c.members.take(4).map { !ModuleStorage.isEnabled(this, it) })
                 }
             } else {
                 ModuleGridView.Cell(c.id, false, listOf(moduleBitmap(c.id)), !enabled, false)

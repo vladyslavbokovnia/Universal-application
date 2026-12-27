@@ -342,8 +342,24 @@ public class GitHubModule implements IPlugin, ISettingsProvider {
     }
 
     @Override
-    public Bitmap createIcon(int sizePx) {
-        return null;        // хост нарисует монограмму
+    public Bitmap createIcon(int size) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float s = size / 96f;
+        c.scale(s, s);                                   // дальше координаты в сетке 96×96
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        p.setStrokeWidth(6f);
+        p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        c.drawLine(30, 28, 30, 68, p);                              // ветки
+        c.drawLine(66, 36, 66, 40, p);
+        c.drawArc(new android.graphics.RectF(30, 16, 66, 64), 0, 90, false, p);
+        c.drawCircle(30, 20, 9, p);
+        c.drawCircle(30, 76, 9, p);
+        c.drawCircle(66, 27, 9, p);
+        return b;
     }
 
     private void toast(final String text) {

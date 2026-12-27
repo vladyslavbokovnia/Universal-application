@@ -191,7 +191,7 @@ public class BtMicModule implements IPlugin, ISettingsProvider {
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         float s = size;
-        p.setColor(Color.rgb(64, 156, 255));
+        p.setColor(Color.WHITE);
         c.drawRoundRect(new RectF(s * 0.36f, s * 0.12f, s * 0.64f, s * 0.58f), s * 0.14f, s * 0.14f, p);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(s * 0.06f);

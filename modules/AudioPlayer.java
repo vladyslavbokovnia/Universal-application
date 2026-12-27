@@ -275,7 +275,25 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     @Override public Object execute(Map<String, ?> data) { return null; }
     @Override public void onAccessibilityEvent(AccessibilityEvent event, AccessibilityService service) { }
 
-    @Override public Bitmap createIcon(int sizePx) { return null; }
+    @Override public Bitmap createIcon(int size) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float s = size / 96f;
+        c.scale(s, s);                                   // дальше координаты в сетке 96×96
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        p.setStrokeWidth(6f);
+        p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        c.drawArc(new android.graphics.RectF(16, 14, 80, 78), 180, 180, false, p);   // наушники
+        c.drawLine(16, 46, 16, 58, p);
+        c.drawLine(80, 46, 80, 58, p);
+        p.setStyle(android.graphics.Paint.Style.FILL);
+        c.drawRoundRect(new android.graphics.RectF(12, 52, 30, 82), 8, 8, p);
+        c.drawRoundRect(new android.graphics.RectF(66, 52, 84, 82), 8, 8, p);
+        return b;
+    }
 
     private SharedPreferences prefs() {
         Context c = appCtx;

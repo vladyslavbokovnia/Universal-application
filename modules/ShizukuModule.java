@@ -104,8 +104,27 @@ public class ShizukuModule implements IPlugin, ISettingsProvider {
     }
 
     @Override
-    public Bitmap createIcon(int sizePx) {
-        return null;        // хост нарисует монограмму
+    public Bitmap createIcon(int size) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float s = size / 96f;
+        c.scale(s, s);                                   // дальше координаты в сетке 96×96
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        p.setStrokeWidth(6f);
+        p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        android.graphics.Path d = new android.graphics.Path();      // капля («сидзуку»)
+        d.moveTo(48, 10);
+        d.cubicTo(58, 30, 76, 44, 76, 60);
+        d.cubicTo(76, 76, 64, 86, 48, 86);
+        d.cubicTo(32, 86, 20, 76, 20, 60);
+        d.cubicTo(20, 44, 38, 30, 48, 10);
+        d.close();
+        c.drawPath(d, p);
+        c.drawArc(new android.graphics.RectF(32, 46, 64, 74), 100, 60, false, p);
+        return b;
     }
 
     private void toast(final String text) {

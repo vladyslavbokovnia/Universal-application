@@ -753,8 +753,26 @@ public class RadioGesturesModule implements IPlugin, ISettingsProvider {
     }
 
     @Override
-    public Bitmap createIcon(int sizePx) {
-        return null;        // хост нарисует монограмму
+    public Bitmap createIcon(int size) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float s = size / 96f;
+        c.scale(s, s);                                   // дальше координаты в сетке 96×96
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        p.setStrokeWidth(6f);
+        p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        p.setStyle(android.graphics.Paint.Style.FILL);
+        c.drawCircle(48, 48, 8, p);                                 // радиоволны
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        for (int r = 22; r <= 38; r += 16) {
+            android.graphics.RectF o = new android.graphics.RectF(48 - r, 48 - r, 48 + r, 48 + r);
+            c.drawArc(o, -45, 90, false, p);
+            c.drawArc(o, 135, 90, false, p);
+        }
+        return b;
     }
 
     // ------------------------------------------------------------------ утилиты
