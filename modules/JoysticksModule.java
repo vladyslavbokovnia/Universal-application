@@ -316,7 +316,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
 
     @Override public String getName() { return NAME; }
-    @Override public int getVersion() { return 7; }
+    @Override public int getVersion() { return 8; }
     @Override public String getDescription() {
         return "Геймпад и пульт, мост кнопок в Linux, мост USB (ADB), команды телефона";
     }
@@ -1927,6 +1927,10 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                 + "  contacts, call НОМЕР, call-log [N], sms-list [N], sms-send НОМЕР ТЕКСТ\n"
                 + "  stt [ЯЗЫК]            распознать одну фразу с микрофона (по умолчанию ru-RU)\n"
                 + "  cameras, photo [КАМЕРА], mic-start, mic-stop, wallpaper ФАЙЛ, scan ФАЙЛ\n"
+                + "Системный выбор (пути ФАЙЛ — Android, /sdcard/...):\n"
+                + "  storage-get ФАЙЛ      выбрать файл и скопировать его в ФАЙЛ\n"
+                + "  saf-dir               выбрать папку (доступ запоминается), saf-dirs — список\n"
+                + "  saf-ls URI, saf-read URI ФАЙЛ, saf-write URI ФАЙЛ, saf-create URI ИМЯ, saf-mkdir URI ИМЯ, saf-rm URI\n"
                 + "  perms                 выдать все разрешения через Shizuku\n"
                 + "Пути к файлам — Android (/sdcard/...).\n";
 
@@ -2197,6 +2201,22 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                 }
                 case "scan": android.media.MediaScannerConnection.scanFile(c, new String[]{a[1]}, null, null); return "ok";
                 case "perms": return grantAll();
+                case "storage-get": {
+                    String target = a[1];
+                    return copy(c.getContentResolver().openInputStream(android.net.Uri.parse(pick(false))), new java.io.FileOutputStream(target), target);
+                }
+                case "saf-dir": return pick(true);
+                case "saf-dirs": {
+                    StringBuilder sb = new StringBuilder();
+                    for (android.content.UriPermission p : c.getContentResolver().getPersistedUriPermissions()) sb.append(p.getUri()).append('\n');
+                    return sb.toString();
+                }
+                case "saf-ls": return list(android.net.Uri.parse(a[1]));
+                case "saf-read": return copy(c.getContentResolver().openInputStream(document(a[1])), new java.io.FileOutputStream(a[2]), a[2]);
+                case "saf-write": return copy(new java.io.FileInputStream(a[2]), c.getContentResolver().openOutputStream(document(a[1]), "wt"), a[1]);
+                case "saf-create": return create(a[1], "application/octet-stream", join(a, 2));
+                case "saf-mkdir": return create(a[1], android.provider.DocumentsContract.Document.MIME_TYPE_DIR, join(a, 2));
+                case "saf-rm": return android.provider.DocumentsContract.deleteDocument(c.getContentResolver(), document(a[1])) ? "ok" : "не удалено";
                 default: throw new IllegalArgumentException("нет такой команды, см. help");
             }
         }
@@ -2295,6 +2315,70 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             if (recorder == null) return "запись не идёт";
             try { recorder.stop(); } finally { recorder.release(); recorder = null; }
             return recording;
+        }
+
+        /** Открывает системное окно выбора и ждёт ответа. */
+        private synchronized String pick(boolean tree) throws Exception {
+            final String[] got = new String[1];
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            android.os.ResultReceiver reply = new android.os.ResultReceiver(new Handler(Looper.getMainLooper())) {
+                @Override protected void onReceiveResult(int code, android.os.Bundle b) {
+                    got[0] = b.getString("uri");
+                    latch.countDown();
+                }
+            };
+            try {
+                open(new Intent().setClassName(c.getPackageName(), "im.manus.universalhost.SafPickActivity")
+                        .putExtra("tree", tree).putExtra("reply", reply));
+            } catch (android.content.ActivityNotFoundException e) {
+                throw new IllegalStateException("обновите APK приложения");
+            }
+            latch.await(110, java.util.concurrent.TimeUnit.SECONDS);
+            if (got[0] == null) throw new IllegalStateException("ничего не выбрано");
+            return got[0];
+        }
+
+        /** Папка из saf-dir — это «дерево»; для работы с ней нужен адрес документа внутри него. */
+        private android.net.Uri document(String text) {
+            android.net.Uri u = android.net.Uri.parse(text);
+            if (android.provider.DocumentsContract.isDocumentUri(c, u)) return u;
+            return android.provider.DocumentsContract.buildDocumentUriUsingTree(u, android.provider.DocumentsContract.getTreeDocumentId(u));
+        }
+
+        private String list(android.net.Uri u) {
+            android.net.Uri dir = document(u.toString());
+            android.database.Cursor cur = c.getContentResolver().query(
+                    android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(dir, android.provider.DocumentsContract.getDocumentId(dir)),
+                    new String[]{"document_id", "mime_type", "_size", "_display_name"}, null, null, null);
+            if (cur == null) return "пусто";
+            StringBuilder sb = new StringBuilder();
+            try {
+                while (cur.moveToNext()) {
+                    sb.append(android.provider.DocumentsContract.buildDocumentUriUsingTree(dir, cur.getString(0)))
+                            .append('\t').append(cur.getString(1)).append('\t').append(cur.getLong(2)).append('\t').append(cur.getString(3)).append('\n');
+                }
+            } finally {
+                cur.close();
+            }
+            return sb.toString();
+        }
+
+        private String create(String parent, String mime, String name) throws Exception {
+            android.net.Uri made = android.provider.DocumentsContract.createDocument(c.getContentResolver(), document(parent), mime, name);
+            if (made == null) throw new IllegalStateException("не создано");
+            return made.toString();
+        }
+
+        private static String copy(java.io.InputStream in, OutputStream out, String result) throws IOException {
+            try {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } finally {
+                in.close();
+                out.close();
+            }
+            return result;
         }
 
         /** Одна фраза: распознаватели телефона по очереди (офлайн Android, службы Google, остальные, системный). */
