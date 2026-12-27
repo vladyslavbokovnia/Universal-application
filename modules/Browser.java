@@ -246,6 +246,12 @@ public class Browser implements IPlugin, ISettingsProvider {
     // ---------------------------------------------------------------- IPlugin
 
     @Override public String getName() { return "Браузер"; }
+    public String diagnosticsReport() {
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(new File(ctx.getFilesDir(), "browser_fail.log").toPath());
+            return "Сбои страниц:\n" + new String(b, "UTF-8");
+        } catch (Throwable e) { return "Сбои страниц: не записано"; }
+    }
     @Override public int getVersion() { return 1; }
     @Override public String getDescription() {
         return "Браузер: вкладки, отдельные сессии для разных аккаунтов, пользовательские скрипты";
@@ -1134,6 +1140,7 @@ public class Browser implements IPlugin, ISettingsProvider {
         int group;              // 0: вне группы
         long lastUsed;
         boolean keepFiles;      // файлы снимка и значка нужны истории закрытых
+        boolean wantSnap;
         String snapUrl;         // вкладка сейчас показывает MHTML-снимок этой страницы (адрес оригинала); null: живая страница
         boolean diskState;      // у вкладки может быть состояние WebView, сохранённое на диск (ubstate/uid.bin)
         boolean cacheOnce;      // первая загрузка после восстановления с диска идёт из кэша WebView, а не из сети
@@ -3073,7 +3080,39 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         private boolean isSnap(Tab t, String url) {
             return t.snapUrl != null && url != null && (url.startsWith("file:")
-                    || restoreMode() == 3 && (url.startsWith("data:") || url.equals(t.snapUrl)));
+                    || html(t.snapUrl) && (url.startsWith("data:") || url.equals(t.snapUrl)));
+        }
+
+        private boolean isYt(String u) { String h0 = u == null ? null : hostOf(u); return h0 != null && h0.endsWith("youtube.com"); }
+
+        /** Снимок HTML: в этом режиме и всегда для YouTube (в нём работают ссылки и скрипты). */
+        private boolean html(String u) { return restoreMode() == 3 || restoreMode() != 2 && isYt(u); }
+
+        private boolean ytLoop;
+        private final Runnable ytSave = new Runnable() {
+            @Override public void run() {
+                if (closed) return;
+                if (cur != null && !cur.loading && isYt(cur.url)) saveSnapshot(cur);
+                h.postDelayed(this, 20000);
+            }
+        };
+
+        private void logFail(Tab t, boolean crashed) {
+            try {
+                android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+                ((android.app.ActivityManager) act.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(m);
+                int live = 0;
+                for (Tab x : tabs) if (x.wv != null) live++;
+                String u = String.valueOf(t.url).split("[?#]")[0];
+                File f = new File(act.getFilesDir(), "browser_fail.log");
+                OutputStream o = new FileOutputStream(f, f.length() < 16000);
+                try {
+                    o.write((new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new java.util.Date())
+                            + (crashed ? " страница упала" : " система выгрузила страницу")
+                            + ", свободно " + (m.availMem >> 20) + " МБ" + (m.lowMemory ? " (мало памяти)" : "")
+                            + ", живых вкладок " + live + ", " + u + "\n").getBytes("UTF-8"));
+                } finally { o.close(); }
+            } catch (Throwable ignored) { }
         }
 
         private File snapDir() {
@@ -3082,14 +3121,14 @@ public class Browser implements IPlugin, ISettingsProvider {
             return d;
         }
 
-        private File snapFile(Tab t) { return new File(snapDir(), t.uid + (restoreMode() == 3 ? ".html" : ".mhtml")); }
+        private File snapFile(Tab t) { return new File(snapDir(), t.uid + (html(t.url) ? ".html" : ".mhtml")); }
 
         /** Открыть снимок вкладки. HTML открывается под адресом оригинала (скрипты работают как на живой странице), MHTML из файла. */
         private boolean loadSnapshot(Tab t, WebView w) {
             File f = snapFile(t);
             if (!f.exists() || t.url == null || !(t.url.startsWith("http://") || t.url.startsWith("https://"))) return false;
             t.snapUrl = t.url;          // адрес вкладки остаётся адресом оригинала
-            if (restoreMode() == 3) {
+            if (html(t.url)) {
                 try {
                     byte[] data = new byte[(int) f.length()];
                     java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f));
@@ -3130,9 +3169,9 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         /** Вся страница одним файлом MHTML (WebView.saveWebArchive, только с главного потока). Пишется во временный файл и подменяет прежний снимок. */
         private void saveSnapshot(final Tab t) {
-            if (closed || (restoreMode() != 1 && restoreMode() != 3) || t == null || t.wv == null || t.blocked || t.snapUrl != null || t.url == null
+            if (closed || t == null || restoreMode() != 1 && !html(t.url) || t.wv == null || t.blocked || t.snapUrl != null || t.url == null
                     || !(t.url.startsWith("http://") || t.url.startsWith("https://"))) return;
-            if (restoreMode() == 3) { saveHtmlSnapshot(t); return; }
+            if (html(t.url)) { saveHtmlSnapshot(t); return; }
             try {
                 final File f = snapFile(t);
                 final File tmp = new File(f.getPath() + ".tmp");
@@ -3867,6 +3906,13 @@ public class Browser implements IPlugin, ISettingsProvider {
             }
             // режим снимка: только кэш, при промахе onReceivedError открывает MHTML; иначе кэш, а при промахе сеть
             if (t.cacheOnce) s.setCacheMode(rm == 1 || rm == 3 ? WebSettings.LOAD_CACHE_ONLY : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+            // YouTube после сбоя или перезапуска: сначала снимок с прежней лентой, живая страница по ↻
+            if (rm != 2 && (t.wantSnap || t.cacheOnce && isYt(t.url))) {
+                t.wantSnap = false;
+                t.cacheOnce = false;
+                s.setCacheMode(WebSettings.LOAD_DEFAULT);
+                if (loadSnapshot(t, w)) { t.saved = null; return; }
+            }
             if (t.saved != null) {
                 WebBackForwardList l = w.restoreState(t.saved);
                 t.saved = null;
@@ -3917,6 +3963,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                         @Override public void run() { if (!closed && !st.loading) saveSnapshot(st); }
                     }, 2500);
                 }
+                if (!ytLoop && isYt(t.url)) { ytLoop = true; h.postDelayed(ytSave, 20000); }
                 t.loading = false;
                 t.progress = 100;
                 updateLoadDots();
@@ -3959,6 +4006,8 @@ public class Browser implements IPlugin, ISettingsProvider {
             }
 
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                logFail(t, d.didCrash());
+                t.wantSnap = isYt(t.url);
                 renderGone(t);
                 return true;
             }
