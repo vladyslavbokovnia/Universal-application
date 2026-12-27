@@ -91,6 +91,9 @@
         <activity android:name="dev.omalauncher.VoiceAttachmentActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Системный выбор файла или папки для команд телефона (модуль Joysticks) -->
+        <activity android:name=".SafPickActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
