@@ -16,6 +16,15 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.Drawable;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.hardware.usb.UsbConstants;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbEndpoint;
+import android.hardware.usb.UsbInterface;
+import android.hardware.usb.UsbManager;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.graphics.RectF;
@@ -51,6 +60,7 @@ import im.manus.universalhost.SettingItem;
 import im.manus.universalhost.ShizukuBridge;
 
 import java.io.BufferedReader;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -305,9 +315,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
 
     @Override public String getName() { return NAME; }
-    @Override public int getVersion() { return 4; }
+    @Override public int getVersion() { return 5; }
     @Override public String getDescription() {
-        return "Геймпад и пульт в одном модуле: одна схема кнопок, одно/двойное/долгое нажатие, команды плеера через Shizuku при выключенном экране, мост в Linux, профили геймпада";
+        return "Геймпад и пульт, мост кнопок в Linux, мост USB (ADB)";
     }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -320,10 +330,12 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         main = new Handler(Looper.getMainLooper());
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         importOld(context);
+        if (!prefs.getBoolean("groups_v5", false)) prefs.edit().remove(ORDER_PREF).putBoolean("groups_v5", true).apply();
         migrate();
         loadBindings();
         ShizukuBridge.addReadyListener(readyCb);
         applyChannels();
+        if (prefs.getBoolean("usb_adb", false)) usb.start(context);
         startReader();
         startGrab();
     }
@@ -337,6 +349,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         killGrab();
         killProcess();
         stopLinuxServer();
+        usb.stop();
         try { if (svc instanceof CoreAccessibilityService) ((CoreAccessibilityService) svc).setMotionCapture(false); } catch (Throwable ignored) { }
         if (main != null) main.removeCallbacksAndMessages(null);
         ctx = null;
@@ -982,6 +995,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         try { pads = String.valueOf(padPaths); } catch (RuntimeException e) { pads = "?"; }
         StringBuilder sb = new StringBuilder("Joysticks v").append(getVersion()).append('\n').append(linuxStatus()).append('\n');
         sb.append("Shizuku: ").append(readerState).append('\n');
+        sb.append("USB: ").append(usb.state).append('\n');
         sb.append("Захват пульта: ").append(grabOn() ? "включён, " : "выключен, ").append(grabState).append('\n');
         synchronized (lock) { for (String g : grabLog) sb.append("  помощник: ").append(g).append('\n'); }
         synchronized (lock) {
@@ -1676,6 +1690,215 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         linuxSend(name, "D".equals(g) ? "double" : "L".equals(g) ? "long" : "press");
     }
 
+    // ---- мост USB: ADB другого телефона (кабель OTG) <-> 127.0.0.1:15555
+
+    /** Ключ порядка плиток в настройках (как ORDER_KEY хоста). */
+    private static final String ORDER_PREF = "_host_order";
+
+    private static final String USB_HELP = "Второй телефон подключается кабелем OTG, на нём включена отладка по USB.\n"
+            + "В Linux (Omalauncher):\n"
+            + "  sudo pacman -S --needed android-tools\n"
+            + "  adb connect 127.0.0.1:15555\n"
+            + "На втором телефоне подтвердите отладку.\n"
+            + "Прямой доступ к USB (MediaTek, mtkclient) есть в самом лаунчере: omalauncher usb list, omalauncher usb open.";
+
+    private final AdbBridge usb = new AdbBridge();
+
+    /**
+     * Дескриптор USB-устройства другому приложению не передать, поэтому обмен с телефоном ведёт сам модуль,
+     * а Linux подключается обычным «adb connect» по локальному TCP. Один клиент за раз.
+     */
+    private static final class AdbBridge {
+        private static final int PORT = 15555, CHUNK = 16384, MAX_PAYLOAD = 4 << 20;
+        private static final String PERM = "im.manus.universalhost.usb.USB_PERMISSION";
+        volatile String state = "мост выключен";
+        private volatile ServerSocket server;
+        private volatile Socket client;
+
+        synchronized void start(final Context c) {
+            if (server != null) return;
+            final ServerSocket ss;
+            try {
+                ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 1);
+            } catch (IOException e) {
+                state = "порт " + PORT + " не открылся: " + e.getMessage();
+                return;
+            }
+            server = ss;
+            state = "жду adb connect 127.0.0.1:" + PORT;
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    while (!ss.isClosed()) {
+                        try {
+                            Socket s = ss.accept();
+                            client = s;
+                            try {
+                                serve(c, s);
+                            } catch (Throwable e) {
+                                state = "ошибка: " + e.getMessage();
+                            } finally {
+                                client = null;
+                                s.close();
+                            }
+                        } catch (IOException e) {
+                            break;
+                        }
+                    }
+                }
+            }, "Joysticks-usb");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        synchronized void stop() {
+            ServerSocket ss = server;
+            server = null;
+            Socket s = client;
+            try { if (ss != null) ss.close(); } catch (IOException ignored) { }
+            try { if (s != null) s.close(); } catch (IOException ignored) { }
+            state = "мост выключен";
+        }
+
+        String status(Context c) {
+            UsbManager um = (UsbManager) c.getSystemService(Context.USB_SERVICE);
+            if (um == null) return "на этом телефоне нет USB-хоста";
+            StringBuilder sb = new StringBuilder(state);
+            if (um.getDeviceList().isEmpty()) sb.append("\nUSB-устройств не видно");
+            for (UsbDevice d : um.getDeviceList().values()) {
+                sb.append('\n').append(adbInterface(d) != null ? "📲 " : "🔌 ").append(label(d));
+            }
+            return sb.toString();
+        }
+
+        private static String label(UsbDevice d) {
+            String n = d.getProductName();
+            return (n != null ? n : "устройство") + String.format(java.util.Locale.US, " (%04x:%04x)", d.getVendorId(), d.getProductId());
+        }
+
+        /** Интерфейс ADB: класс 0xFF, подкласс 0x42, протокол 1. */
+        private static UsbInterface adbInterface(UsbDevice d) {
+            for (int i = 0; i < d.getInterfaceCount(); i++) {
+                UsbInterface f = d.getInterface(i);
+                if (f.getInterfaceClass() == UsbConstants.USB_CLASS_VENDOR_SPEC && f.getInterfaceSubclass() == 0x42
+                        && f.getInterfaceProtocol() == 1) return f;
+            }
+            return null;
+        }
+
+        private void serve(Context c, final Socket s) throws Exception {
+            final UsbManager um = (UsbManager) c.getSystemService(Context.USB_SERVICE);
+            UsbDevice found = null;
+            if (um != null) for (UsbDevice d : um.getDeviceList().values()) if (adbInterface(d) != null) found = d;
+            if (found == null) { state = "нет телефона с отладкой по USB"; return; }
+            final UsbDevice dev = found;
+            if (!permission(c, um, dev)) { state = "нет разрешения на " + label(dev); return; }
+            UsbInterface itf = adbInterface(dev);
+            UsbEndpoint in = null, out = null;
+            for (int i = 0; i < itf.getEndpointCount(); i++) {
+                UsbEndpoint e = itf.getEndpoint(i);
+                if (e.getType() != UsbConstants.USB_ENDPOINT_XFER_BULK) continue;
+                if (e.getDirection() == UsbConstants.USB_DIR_IN) in = e; else out = e;
+            }
+            final UsbDeviceConnection conn = um.openDevice(dev);
+            if (conn == null || in == null || out == null || !conn.claimInterface(itf, true)) {
+                if (conn != null) conn.close();
+                state = "не удалось открыть " + label(dev);
+                return;
+            }
+            state = "подключено: " + label(dev);
+            final UsbEndpoint epIn = in;
+            Thread down = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        fromPhone(um, dev, conn, epIn, s);
+                    } catch (Throwable ignored) { }
+                    try { s.close(); } catch (IOException ignored) { }
+                }
+            }, "Joysticks-usb-in");
+            down.start();
+            try {
+                toPhone(conn, out, new DataInputStream(s.getInputStream()));
+            } catch (IOException ignored) {
+                // клиент отключился
+            } finally {
+                s.close();
+                down.join();
+                conn.releaseInterface(itf);
+                conn.close();
+                state = "жду adb connect 127.0.0.1:" + PORT;
+            }
+        }
+
+        private static int le(byte[] b, int at) {
+            return (b[at] & 0xff) | (b[at + 1] & 0xff) << 8 | (b[at + 2] & 0xff) << 16 | (b[at + 3] & 0xff) << 24;
+        }
+
+        /** Сообщение ADB: заголовок 24 байта (длина данных в байтах 12..15) и данные; по USB это отдельные передачи. */
+        private static void toPhone(UsbDeviceConnection conn, UsbEndpoint out, DataInputStream in) throws IOException {
+            byte[] head = new byte[24];
+            while (true) {
+                in.readFully(head);
+                int size = le(head, 12);
+                if (size < 0 || size > MAX_PAYLOAD) throw new IOException("неверная длина");
+                byte[] body = new byte[size];
+                in.readFully(body);
+                write(conn, out, head);
+                if (size == 0) continue;
+                write(conn, out, body);
+                if (size % out.getMaxPacketSize() == 0) conn.bulkTransfer(out, head, 0, 1000);   // пустой пакет в конце
+            }
+        }
+
+        private static void write(UsbDeviceConnection conn, UsbEndpoint out, byte[] data) throws IOException {
+            int done = 0;
+            while (done < data.length) {
+                int n = conn.bulkTransfer(out, data, done, Math.min(CHUNK, data.length - done), 5000);
+                if (n <= 0) throw new IOException("запись USB не прошла");
+                done += n;
+            }
+        }
+
+        private static void fromPhone(UsbManager um, UsbDevice dev, UsbDeviceConnection conn, UsbEndpoint in, Socket s) throws IOException {
+            byte[] buf = new byte[CHUNK];
+            OutputStream o = s.getOutputStream();
+            while (!s.isClosed() && um.getDeviceList().containsKey(dev.getDeviceName())) {
+                int n = conn.bulkTransfer(in, buf, CHUNK, 500);             // -1: данных пока нет
+                if (n != 24 || (le(buf, 0) ^ le(buf, 20)) != -1) continue;    // ждём заголовок, остатки прошлого сеанса пропускаем
+                int left = le(buf, 12);
+                if (left < 0 || left > MAX_PAYLOAD) continue;
+                o.write(buf, 0, 24);
+                while (left > 0) {
+                    n = conn.bulkTransfer(in, buf, Math.min(CHUNK, left), 5000);
+                    if (n <= 0) throw new IOException("чтение USB оборвалось");
+                    o.write(buf, 0, n);
+                    left -= n;
+                }
+                o.flush();
+            }
+        }
+
+        /** Диалог разрешения Android; ждёт ответа до минуты, не из главного потока. */
+        private static boolean permission(Context c, UsbManager um, UsbDevice dev) throws InterruptedException {
+            if (um.hasPermission(dev)) return true;
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            BroadcastReceiver r = new BroadcastReceiver() {
+                @Override public void onReceive(Context cc, Intent i) { latch.countDown(); }
+            };
+            if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(r, new IntentFilter(PERM), Context.RECEIVER_NOT_EXPORTED);
+            else c.registerReceiver(r, new IntentFilter(PERM));
+            try {
+                int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+                um.requestPermission(dev, PendingIntent.getBroadcast(c, 0, new Intent(PERM).setPackage(c.getPackageName()), flags));
+                latch.await(60, java.util.concurrent.TimeUnit.SECONDS);
+                return um.hasPermission(dev);
+            } finally {
+                c.unregisterReceiver(r);
+            }
+        }
+    }
+
     // ---- перенос настроек из прежних модулей «BtRemote» и «Gamepad» (один раз; сами они не меняются)
 
     private static void copyPref(SharedPreferences.Editor ed, String k, Object v) {
@@ -2307,22 +2530,26 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         List<SettingItem> l = new ArrayList<SettingItem>();
         l.add(SettingItem.section("🎮🎛 Схема геймпада и пульта"));
         l.add(SettingItem.custom("view", "🎮🎛 Геймпад и пульт", "Нажмите кнопку на устройстве или на схеме, потом выберите действия"));
-        l.add(SettingItem.section("⚙ Параметры"));
+        l.add(SettingItem.section("⏱ Нажатия"));
         l.add(SettingItem.slider("long_ms", "⏱ Долгое нажатие, мс", "Сколько держать кнопку", 300, 1500, 50, 600));
         l.add(SettingItem.slider("double_ms", "⚡ Пауза двойного нажатия, мс", "Чем больше, тем позже сработает одиночное", 150, 800, 25, 350));
+        l.add(SettingItem.section("🕒 Перемотка и циферблат"));
         l.add(SettingItem.slider("seek_s", "⏩ Шаг перемотки, с", "Перемотка кнопками геймпада через медиасессию", 3, 60, 1, 10));
-        l.add(SettingItem.slider("swipe_min", "📏 Порог свайпа указки", "Меньше порога — тап, больше — свайп", 2, 500, 2, 20));
-        l.add(SettingItem.slider("dial_sec", "🕒 Циферблат пульта: ждать стрелку, с", "Через сколько секунд без нажатий стрелок режим «Циферблат» выключится сам", 3, 30, 1, 10));
-        l.add(SettingItem.section("🎮 Геймпад"));
         l.add(SettingItem.toggle("pad_dial", "🕒 Стик-циферблат", "Стик: вверх 0%, вправо 25%, вниз 50%, влево 75% трека; пока стик отклонён, плеер идёт на это место", true));
         l.add(SettingItem.toggle("pad_dial_left", "↔ Циферблат на левом стике", "Выключено: на правом", false));
-        l.add(SettingItem.toggle("direct_control", "🎯 Команды прямо плееру", "Пауза, треки и перемотка идут медиасессии плеера, а не медиаклавишей (нужен доступ к уведомлениям)", true));
+        l.add(SettingItem.slider("dial_sec", "🕒 Циферблат пульта: ждать стрелку, с", "Через сколько секунд без нажатий стрелок режим «Циферблат» выключится сам", 3, 30, 1, 10));
+        l.add(SettingItem.section("🎮 Геймпад"));
         l.add(SettingItem.toggle("axes_service", "🕹 Оси через службу (Android 14+)", "Стики, курки и крестовина через службу специальных возможностей; перехваченные оси другим приложениям не доходят", true));
-        l.add(SettingItem.toggle("linux_bridge", "🐧 Мост в Linux", "Сервер 127.0.0.1:8765 для действия «→ Linux»; порт должен быть свободен (старый модуль «Геймпад» выключить)", true));
-        l.add(SettingItem.toggle("linux_auto", "🐧 Режим Linux сам, пока скрипт подключён", "Профиль «Режим Linux» включается сам, когда скрипт в Linux подключился к мосту, и выключается, когда он отключился. Вручную: кнопкой с действием «Режим Linux» или в экране модуля", false));
-        l.add(SettingItem.action("grant_notifications", "🔔 Доступ к уведомлениям", "Открывает настройки: он нужен для команд медиасессии и выбора профиля по плееру"));
         l.add(SettingItem.section("🎛 Пульт"));
         l.add(SettingItem.toggle("grab", "🛡 Забирать пульт у Android", "Пока включено, Android не получает события пульта (указка и клавиши не дёргают экран), их читает только модуль. Нужен Shizuku. Выключено — как раньше", false));
+        l.add(SettingItem.slider("swipe_min", "📏 Порог свайпа указки", "Меньше порога — тап, больше — свайп", 2, 500, 2, 20));
+        l.add(SettingItem.section("🎵 Плеер"));
+        l.add(SettingItem.toggle("direct_control", "🎯 Команды прямо плееру", "Пауза, треки и перемотка идут медиасессии плеера, а не медиаклавишей (нужен доступ к уведомлениям)", true));
+        l.add(SettingItem.action("grant_notifications", "🔔 Доступ к уведомлениям", "Открывает настройки: он нужен для команд медиасессии и выбора профиля по плееру"));
+        l.add(SettingItem.section("🐧 Linux"));
+        l.add(SettingItem.toggle("linux_bridge", "🐧 Мост в Linux", "Сервер 127.0.0.1:8765 для действия «→ Linux»; порт должен быть свободен (старый модуль «Геймпад» выключить)", true));
+        l.add(SettingItem.toggle("linux_auto", "🐧 Режим Linux сам, пока скрипт подключён", "Профиль «Режим Linux» включается сам, когда скрипт в Linux подключился к мосту, и выключается, когда он отключился. Вручную: кнопкой с действием «Режим Linux» или в экране модуля", false));
+        l.add(SettingItem.section("🛠 Сервис"));
         l.add(SettingItem.action("restart", "🔄 Перезапустить чтение", "Если пульт или геймпад переподключали"));
         l.add(SettingItem.action("unbind_all", "🗑 Сбросить все назначения", "Кнопки и действия геймпада и пульта"));
         return l;
@@ -2418,9 +2645,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
 
     private static final String LINUX_HELP = "Как подключить Linux (Arch):\n"
             + "1. Один раз поставьте пакеты: pacman -S --needed python curl (с sudo, если вы не root).\n"
-            + "2. Нажмите кнопку ниже и вставьте скопированную команду в терминал Linux: она установит приложение «joysticks» в список приложений лаунчера. "
+            + "2. Нажмите «Скопировать команду» и вставьте скопированную команду в терминал Linux: она установит приложение «joysticks» в список приложений лаунчера. "
             + "Та же команда обновляет скрипт.\n"
-            + "3. Включите профиль «Режим Linux»: кнопкой с действием «Режим Linux», кнопкой «Включить этот профиль сейчас» на его вкладке ниже "
+            + "3. Включите профиль «Режим Linux»: кнопкой с действием «Режим Linux», кнопкой «Включить этот профиль сейчас» на его вкладке "
             + "или автоматически, пока скрипт подключён (настройка модуля). Все кнопки геймпада и пульта пойдут в Linux. "
             + "Чтобы выйти кнопкой, назначьте в этом профиле какой-нибудь кнопке действие «Профиль: …».\n"
             + "4. В приложении joysticks нажмите кнопку на схеме и назначьте команды на одно, двойное и долгое нажатие. "
@@ -2529,7 +2756,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         private int prof;                       // редактируемый профиль геймпада
         private final Scheme scheme;
         private final LinearLayout panel, profBox;
-        private final TextView status, linuxTv, tabPad, tabRemote;
+        private final TextView status, info, linuxTv, usbTv, tabPad, tabRemote;
         private String pending;                 // нажатая кнопка пульта, которую ещё не поставили на схему
         private String current;                 // кнопка, чьи действия открыты
 
@@ -2564,16 +2791,12 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             panel.setBackgroundColor(Color.rgb(26, 26, 26));
             addView(panel, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            TextView lh = tv(c, "🐧 Мост в Linux", 18f, Color.WHITE);
-            lh.setPadding(dp(c, 16), dp(c, 24), dp(c, 16), dp(c, 4));
-            addView(lh);
-            linuxTv = tv(c, "", 13f, Color.LTGRAY);
-            linuxTv.setPadding(dp(c, 16), 0, dp(c, 16), dp(c, 8));
-            addView(linuxTv);
-            TextView help = tv(c, LINUX_HELP, 13f, Color.LTGRAY);
-            help.setPadding(dp(c, 16), 0, dp(c, 16), dp(c, 8));
-            addView(help);
-            addView(diagButton(c, "📋 Скопировать команду для Linux (Arch)", new OnClickListener() {
+            LinearLayout st = fold(c, "ℹ️ Состояние и журнал");
+            info = note(c, st, "");
+
+            LinearLayout lin = fold(c, "🐧 Мост в Linux");
+            linuxTv = note(c, lin, "");
+            lin.addView(diagButton(c, "📋 Скопировать команду для Linux (Arch)", new OnClickListener() {
                 @Override public void onClick(View v) {
                     try {
                         ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
@@ -2582,8 +2805,66 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                     } catch (Throwable t) { im.manus.universalhost.HostToast.show(getContext(), "Не удалось скопировать", Toast.LENGTH_SHORT); }
                 }
             }), new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            addView(diagView(c));
+            final LinearLayout help = fold(c, lin, "❓ Как подключить");
+            note(c, help, LINUX_HELP);
+
+            LinearLayout ub = fold(c, "🔌 Мост USB");
+            usbTv = note(c, ub, "");
+            final TextView[] sw = new TextView[1];
+            sw[0] = diagButton(c, adbLabel(), new OnClickListener() {
+                @Override public void onClick(View v) {
+                    boolean on = !prefs.getBoolean("usb_adb", false);
+                    prefs.edit().putBoolean("usb_adb", on).apply();
+                    if (on && ctx != null) usb.start(ctx); else usb.stop();
+                    sw[0].setText(adbLabel());
+                    postDelayed(new Runnable() { @Override public void run() { refreshUsb(); } }, 300);
+                }
+            });
+            ub.addView(sw[0]);
+            ub.addView(diagButton(c, "🔄 Обновить список USB", new OnClickListener() {
+                @Override public void onClick(View v) { refreshUsb(); }
+            }));
+            note(c, fold(c, ub, "❓ Как подключить"), USB_HELP);
+
+            fold(c, "🔬 Диагностика кнопок").addView(diagView(c));
             applyTab();
+        }
+
+        /** Свёрнутая группа: заголовок, по нажатию раскрывается содержимое. */
+        private LinearLayout fold(Context c, final String title) { return fold(c, this, title); }
+
+        private LinearLayout fold(Context c, LinearLayout parent, final String title) {
+            final LinearLayout body = new LinearLayout(c);
+            body.setOrientation(VERTICAL);
+            body.setVisibility(GONE);
+            final TextView head = tv(c, "▸ " + title, 18f, Color.WHITE);
+            head.setPadding(dp(c, 16), dp(c, 16), dp(c, 16), dp(c, 16));
+            head.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    boolean open = body.getVisibility() != VISIBLE;
+                    body.setVisibility(open ? VISIBLE : GONE);
+                    head.setText((open ? "▾ " : "▸ ") + title);
+                    if (open) { refreshStatus(); refreshUsb(); }
+                }
+            });
+            parent.addView(head, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            parent.addView(body, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return body;
+        }
+
+        private TextView note(Context c, LinearLayout parent, String text) {
+            TextView t = tv(c, text, 13f, Color.LTGRAY);
+            t.setPadding(dp(c, 16), 0, dp(c, 16), dp(c, 8));
+            parent.addView(t);
+            return t;
+        }
+
+        private String adbLabel() {
+            return prefs.getBoolean("usb_adb", false) ? "✓ ADB по USB: включён" : "○ ADB по USB: выключен";
+        }
+
+        private void refreshUsb() {
+            usbTv.setText(usb.status(getContext()));
         }
 
         private TextView tabView(Context c, String text, final int n) {
@@ -2619,21 +2900,23 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         }
 
         private void refreshStatus() {
+            SharedPreferences p = prefs;
+            int manual = p == null ? 0 : p.getInt("manual_profile", 0);
+            StringBuilder top = new StringBuilder("Профиль: ").append(activeCtx() != null ? "Будильник" : profName(curProfile()))
+                    .append(manual != 0 ? " (вручную)" : "");
+            if (!"читаю события пульта".equals(readerState)) top.append("\nShizuku: ").append(readerState);
+            if (tab == 1 && pending != null) top.append("\nНажата: ").append(describe(pending)).append(". Коснитесь её места на схеме.");
+            status.setText(top.toString());
+
             StringBuilder sb = new StringBuilder("Shizuku: " + readerState);
             if (grabOn()) sb.append("\nЗахват пульта: ").append(grabState);
-            SharedPreferences p = prefs;
-            int cp = curProfile();
-            int manual = p == null ? 0 : p.getInt("manual_profile", 0);
-            sb.append("\nПрофиль сейчас (общий для геймпада и пульта): ").append(activeCtx() != null ? "Будильник (звонит)" : profName(cp)).append(manual != 0 ? " (выбран вручную)" : " (автоматически)");
-            if (tab == 1 && pending != null) sb.append("\nНажата: ").append(describe(pending)).append(". Коснитесь на схеме, какая это кнопка.");
-            else if (current == null) sb.append(tab == 0 ? "\nНажмите кнопку на геймпаде или на схеме, и откроются её действия." : "\nНажмите кнопку на пульте, и откроются её действия.");
-            sb.append("\nДействия при открытом экране не выполняются.");
+            sb.append("\nПрофиль общий для геймпада и пульта. При открытом экране действия не выполняются.");
             for (Ctx cx : CTXS) sb.append("\n").append(cx.label).append(": работают назначения «при активной программе», остальные кнопки — ").append(fnLabel(cx.fallback));
             synchronized (lock) {
                 if (!evlog.isEmpty()) sb.append("\nЖурнал:");
                 for (String s : evlog) sb.append("\n  ").append(s);
             }
-            status.setText(sb.toString());
+            info.setText(sb.toString());
             linuxTv.setText(linuxStatus());
         }
 
@@ -2958,9 +3241,6 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         private LinearLayout diagView(final Context c) {
             LinearLayout box = new LinearLayout(c);
             box.setOrientation(VERTICAL);
-            TextView h = tv(c, "🔬 Диагностика кнопок", 18f, Color.WHITE);
-            h.setPadding(dp(c, 16), dp(c, 24), dp(c, 16), dp(c, 4));
-            box.addView(h);
             TextView hint = tv(c, "Нажмите строку и в течение 4 секунд один раз нажмите эту кнопку на пульте. Когда запишете все, нажмите значок диагностики 📋 вверху главного экрана (долгое нажатие: отправить) и вставьте текст сюда.", 13f, Color.LTGRAY);
             hint.setPadding(dp(c, 16), 0, dp(c, 16), dp(c, 8));
             box.addView(hint);
