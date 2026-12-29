@@ -1,0 +1,108 @@
+name: Build OMA extended module
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "extended-modules/oma-launcher/upstream"
+      - "extended-modules/oma-launcher/upstream/**"
+      - ".gitmodules"
+      - "ci/debug.keystore.b64"
+      - ".github/workflows/build-oma-extended.yml"
+  pull_request:
+    paths:
+      - "extended-modules/oma-launcher/**"
+      - ".github/workflows/build-oma-extended.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-oma-extended-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-original-oma:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Universal Application and pinned upstream
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      # Keep the APK signing certificate stable between CI builds so Android
+      # can update an already-installed OMA package instead of requiring uninstall.
+      - name: Install persistent debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          base64 -d ci/debug.keystore.b64 > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android | grep -i androiddebugkey
+
+      - name: Install native build tools
+        shell: bash
+        run: |
+          set -euo
+          # GitHub's bash runner enables pipefail by default. sdkmanager exits
+          # successfully after the first "yes" and closes the pipe, so disable
+          # pipefail for this one pipeline to avoid treating yes/SIGPIPE as failure.
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+          ndk="$(sed -n 's/^NDK_VERSION=//p' extended-modules/oma-launcher/upstream/scripts/fetch-proot.sh)"
+          cmake="$(sed -n 's/^CMAKE_VERSION=//p' extended-modules/oma-launcher/upstream/scripts/fetch-sherpa.sh)"
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" "cmake;$cmake"
+
+      - name: Build OMA native runtime
+        working-directory: extended-modules/oma-launcher/upstream
+        run: scripts/fetch-proot.sh
+
+      - name: Build OMA terminal engine
+        working-directory: extended-modules/oma-launcher/upstream
+        run: scripts/fetch-ghostty-vt.sh
+
+      - name: Build OMA speech engine
+        working-directory: extended-modules/oma-launcher/upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${JAVA_HOME_17_X64:-}" || { echo "Runner JDK 17 is required by sherpa-onnx's nested Gradle build" >&2; exit 1; }
+          JAVA_HOME="$JAVA_HOME_17_X64" scripts/fetch-sherpa.sh
+
+      - name: Build original OMA APK without source patches
+        working-directory: extended-modules/oma-launcher/upstream
+        run: ./gradlew --no-daemon :app:assembleFossDebug
+
+      - name: Upload OMA APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: oma-launcher-foss-apk
+          path: extended-modules/oma-launcher/upstream/app/build/outputs/apk/foss/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # Publish a separate OMA release; never overwrite the Universal Host's
+      # "latest" release, which is managed by android.yml.
+      - name: Publish OMA APK release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find extended-modules/oma-launcher/upstream/app/build/outputs/apk/foss/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk" && test -s "$apk"
+          if ! gh release view oma-latest >/dev/null 2>&1; then
+            gh release create oma-latest --target "$GITHUB_SHA" --title "OMA Launcher latest build" --notes "Original, unpatched OMA Launcher APK built from the pinned upstream source."
+          fi
+          gh release upload oma-latest "$apk#oma-launcher-foss.apk" --clobber

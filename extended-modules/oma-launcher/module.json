@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "oma-launcher",
+  "name": "OMA Launcher",
+  "type": "extended-android-module",
+  "packageName": "dev.omalauncher",
+  "source": {
+    "kind": "git-submodule",
+    "repository": "https://github.com/SimonSchubert/omalauncher.git",
+    "branch": "main",
+    "path": "extended-modules/oma-launcher/upstream",
+    "pinnedCommit": "fb430d0d1cf37f9397199063639ab7a7a3c7e07f",
+    "updateWorkflow": ".github/workflows/sync-oma-upstream.yml",
+    "updateMode": "pull-request"
+  },
+  "components": [
+    {
+      "id": "original-core",
+      "name": "Original OMA Launcher",
+      "kind": "upstream-android-app",
+      "source": "upstream",
+      "modified": false
+    },
+    {
+      "id": "voice",
+      "name": "Voice",
+      "kind": "extension-submodule",
+      "path": "voice",
+      "status": "scaffold"
+    },
+    {
+      "id": "universal-bridge",
+      "name": "Universal Bridge",
+      "kind": "host-integration",
+      "path": "bridge",
+      "status": "scaffold"
+    }
+  ],
+  "compatibility": {
+    "upstreamMinSdk": 29,
+    "universalHostMinSdk": 24,
+    "note": "OMA Launcher requires Android API 29; gate its installation without raising the Universal host minSdk."
+  }
+}
