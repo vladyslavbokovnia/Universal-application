@@ -99,6 +99,10 @@ class MainActivity : Activity() {
         updBox.addView(btnMods, LinearLayout.LayoutParams(0, dp(56), 1f))
         btnScripts = GlyphView(this, GlyphView.SCRIPTS)
         btnScripts.setOnClickListener { updateScripts() }
+        btnScripts.setOnLongClickListener {
+            startActivity(Intent(this, ScriptInstallActivity::class.java))
+            true
+        }
         updBox.addView(btnScripts, LinearLayout.LayoutParams(0, dp(56), 1f))
         btnDiag = GlyphView(this, GlyphView.DIAG)
         btnDiag.contentDescription = "Диагностика: скопировать отчёт всех модулей. Долгое нажатие: отправить"
@@ -249,6 +253,7 @@ class MainActivity : Activity() {
             sc != null -> "Скрипты: всё актуально. Нажмите, чтобы проверить и обновить"
             else -> "Скрипты: обновить"
         }
+        btnScripts.contentDescription = "${btnScripts.contentDescription}. Долгое нажатие: установить новый скрипт"
     }
 
     /**

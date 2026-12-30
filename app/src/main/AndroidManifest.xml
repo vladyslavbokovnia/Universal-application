@@ -121,6 +121,8 @@
             android:excludeFromRecents="true" />
 
         <activity android:name=".ModuleSettingsActivity" android:exported="false" />
+        <activity android:name=".ScriptInstallActivity" android:exported="false"
+            android:theme="@android:style/Theme.Black.NoTitleBar" />
         <!-- Главное окно модуля (список загрузок, плеер): отдельная карточка в «Недавних», без остальных настроек -->
         <activity android:name=".ModuleViewActivity" android:exported="false" />
         <!-- Приёмник «Поделиться» для модулей (PWA-стиль): виден в системном меню шаринга -->

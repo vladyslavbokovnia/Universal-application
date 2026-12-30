@@ -36,6 +36,49 @@ object ScriptUpdater {
     /** Блокирующий вызов: скачать и заменить устаревшие скрипты. */
     fun run(): Result = scan(true)
 
+    /** Блокирующий вызов: скачать текст по https. */
+    fun download(url: String): String = fetch(url)
+
+    /** Имя файла из ссылки; страница файла на github.com заменяется на raw-ссылку. */
+    private fun rawUrl(url: String): String =
+        if (url.startsWith("https://github.com/") && url.contains("/blob/"))
+            url.replaceFirst("https://github.com/", "https://raw.githubusercontent.com/").replaceFirst("/blob/", "/")
+        else url
+
+    private fun fileNameOf(url: String): String =
+        java.net.URLDecoder.decode(url.substringBefore('?').substringBefore('#').substringAfterLast('/'), "UTF-8")
+
+    fun isInstalled(url: String): Boolean = File(dir(), fileNameOf(url)).isFile
+
+    /** Блокирующий вызов: скачать и установить новый скрипт. */
+    fun installUrl(url: String): String {
+        val u = rawUrl(url.trim())
+        return installText(fileNameOf(u), fetch(u))
+    }
+
+    /**
+     * Кладёт скрипт в папку браузера. Тот же скрипт (совпадает @name) заменяется; чужой файл с таким же именем
+     * не затирается, новый получает номер.
+     */
+    fun installText(fileName: String, text: String): String {
+        val clean = fileName.substringAfterLast('/').replace(Regex("[\\\\:*?\"<>|]"), "_")
+        var base = clean.removeSuffix(".txt").removeSuffix(".js").removeSuffix(".user")
+        if (base.isEmpty()) base = "script"
+        val h = parse("$base.user.js", text) ?: throw IOException("это не userscript (нет ==UserScript==)")
+        val folder = dir()
+        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("не удалось создать папку $SUBDIR")
+        var target = File(folder, "$base.user.js")
+        var i = 2
+        while (target.exists() && parse(target.name, target.readText(Charsets.UTF_8))?.name != h.name) {
+            target = File(folder, "$base-$i.user.js")
+            i++
+        }
+        val replaced = target.exists()
+        writeAtomic(target, text)
+        return (if (replaced) "Переустановлен: " else "Установлен: ") + h.name +
+            (if (h.url == null) " (без адреса обновления)" else "")
+    }
+
     fun summary(r: Result): String {
         if (r.total == 0) return "Нет скриптов с @downloadURL или @updateURL"
         val sb = StringBuilder()
