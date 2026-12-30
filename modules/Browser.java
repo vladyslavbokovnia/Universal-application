@@ -2765,6 +2765,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 });
                 cells.add(loop);
             }
+            final Map<View, View> marks = new HashMap<View, View>();      // значок закладки -> значок её профиля
             for (final Bookmark b : visibleBookmarks()) {
                 View ic = bookmarkIcon(b, 56);
                 ic.setClickable(true);
@@ -2794,6 +2795,12 @@ public class Browser implements IPlugin, ISettingsProvider {
                 };
                 drag.bind(ic, b, tap, menu);
                 cells.add(ic);
+                if (!b.folder) {
+                    View mark = profileBadge(bookmarkProfile(b), 28);
+                    if (b.pp >= 0) mark.setBackground(round(profileColor(b.pp), 14, C_TEXT, 2));   // свой профиль закладки: светлый ободок
+                    mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);      // профиль уже назван в описании закладки
+                    marks.put(ic, mark);
+                }
             }
 
             TextView plus = glyph("⭐", C_TEXT);
@@ -2827,6 +2834,12 @@ public class Browser implements IPlugin, ISettingsProvider {
                 }
                 FrameLayout cell = new FrameLayout(act);
                 cell.addView(cells.get(i), new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER));
+                View mark = marks.get(cells.get(i));
+                if (mark != null) {             // в правом нижнем углу значка; нажатие проходит к закладке
+                    mark.setTranslationX(dp(20));
+                    mark.setTranslationY(dp(20));
+                    cell.addView(mark, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+                }
                 row.addView(cell, new LinearLayout.LayoutParams(0, dp(76), 1f));
             }
             while (row != null && row.getChildCount() < cols) row.addView(new View(act), new LinearLayout.LayoutParams(0, dp(76), 1f));
