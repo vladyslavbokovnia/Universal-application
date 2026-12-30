@@ -2771,7 +2771,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 ic.setClickable(true);
                 ic.setFocusable(true);
                 ic.setContentDescription(b.folder ? "Папка: " + b.title
-                        : "Закладка: " + b.title + ", " + hostOf(b.url) + ", профиль " + profileName(bookmarkProfile(b)));
+                        : "Закладка: " + b.title + ", " + hostOf(b.url) + (b.pp >= 0 ? ", профиль " + profileName(b.pp) : ""));
                 Runnable tap = new Runnable() {
                     @Override public void run() {
                         if (b.folder) {
@@ -2795,9 +2795,8 @@ public class Browser implements IPlugin, ISettingsProvider {
                 };
                 drag.bind(ic, b, tap, menu);
                 cells.add(ic);
-                if (!b.folder) {
-                    View mark = profileBadge(bookmarkProfile(b), 28);
-                    if (b.pp >= 0) mark.setBackground(round(profileColor(b.pp), 14, C_TEXT, 2));   // свой профиль закладки: светлый ободок
+                if (!b.folder && b.pp >= 0) {      // значок только у закладки со своим профилем
+                    View mark = profileBadge(b.pp, 28);
                     mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);      // профиль уже назван в описании закладки
                     marks.put(ic, mark);
                 }
