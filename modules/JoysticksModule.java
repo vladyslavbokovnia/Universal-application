@@ -3017,7 +3017,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             return;
         }
         if ("dial".equals(fn)) { toggleDial(); return; }
-        if (fn.startsWith("bmf:")) { runFolder(fn.substring(4)); return; }
+        if (fn.startsWith("bmf:")) { runFolder(fn.substring(4), "bmcycle"); return; }
+        if (fn.startsWith("bmv:")) { runFolder(fn.substring(4), "bmvoice"); return; }
+        if (fn.startsWith("bmn:")) { runFolder(fn.substring(4), "bmnext"); return; }
         if (fn.startsWith("alarm_")) { runAlarm(fn.substring(6)); return; }
         if (fn.startsWith("app:")) { launchApp(fn.substring(4)); return; }
         if (fn.startsWith("profile_")) { setManualProfile(fn); return; }
@@ -3062,13 +3064,14 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
      * Папка закладок браузера: открывает следующую закладку папки по кругу, в её профиле и группе.
      * Тот же запуск, что у ярлыка папки: окно браузера с extra bmcycle (id папки).
      */
-    private void runFolder(String id) {
+    private void runFolder(String id, String extra) {
         Context c = ctx;
         if (c == null) return;
         try {
             Intent i = new Intent(Intent.ACTION_VIEW)
                     .setClassName(c.getPackageName(), "im.manus.universalhost.BrowserApp")
-                    .putExtra("bmcycle", Long.parseLong(id))
+                    .putExtra("bmnext".equals(extra) ? "bmvoice" : extra, Long.parseLong(id))
+                    .putExtra("bmnext", "bmnext".equals(extra))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             c.startActivity(i);
         } catch (Throwable t) { t.printStackTrace(); toast("Не удалось открыть папку закладок"); }
@@ -3111,6 +3114,14 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         if (fn != null && fn.startsWith("bmf:")) {
             String t = FOLDER_TITLES.get(fn.substring(4));
             return "📂 Папка: " + (t == null ? "закладок" : t);
+        }
+        if (fn != null && fn.startsWith("bmv:")) {
+            String t = FOLDER_TITLES.get(fn.substring(4));
+            return "🎙 Голосовой чат: " + (t == null ? "папка закладок" : t);
+        }
+        if (fn != null && fn.startsWith("bmn:")) {
+            String t = FOLDER_TITLES.get(fn.substring(4));
+            return "⏭ Следующий голосовой чат: " + (t == null ? "папка закладок" : t);
         }
         return null;
     }
@@ -3816,6 +3827,14 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
                     final String fid = "bmf:" + fo[0];
                     row(null, (fid.equals(marked) ? "✓ " : "") + "📂 Папка: " + fo[1] + " (следующая закладка)", new OnClickListener() {
                         @Override public void onClick(View v) { setAct(sig, key, fid); edit(sig); }
+                    });
+                    final String vid = "bmv:" + fo[0];
+                    row(null, (vid.equals(marked) ? "✓ " : "") + "🎙 Папка: " + fo[1] + " (голосовой чат)", new OnClickListener() {
+                        @Override public void onClick(View v) { setAct(sig, key, vid); edit(sig); }
+                    });
+                    final String nid = "bmn:" + fo[0];
+                    row(null, (nid.equals(marked) ? "✓ " : "") + "⏭ Папка: " + fo[1] + " (следующий голосовой чат)", new OnClickListener() {
+                        @Override public void onClick(View v) { setAct(sig, key, nid); edit(sig); }
                     });
                 }
             }

@@ -1010,6 +1010,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             "GM_openInTab.profiles=function(){return jp(B.profiles(NO),[]);};\n" +
             "GM_openInTab.apps=function(){return jp(B.apps(NO),[]);};\n" +
             "GM_openInTab.darkTheme=function(on){return on===undefined?B.darkGet(NO):B.darkSet(NO,!!on);};\n" +
+            "GM_openInTab.voice={armed:function(){return B.voiceArmed(NO);},start:function(){B.voiceStart(NO);},stop:function(){B.voiceStop(NO);},stage:function(n){B.voiceStage(NO,n);}};\n" +
             "function GM_setClipboard(t){B.setClipboard(NO,String(t));}\n" +
             "function GM_log(){try{console.log.apply(console,arguments);}catch(e){}}\n" +
             "function GM_notification(d,t,i,cb){var o=(typeof d==='object'&&d)?d:{text:String(d),title:t,image:i,onclick:cb};B.notif(NO,String(o.title||''),String(o.text||''));if(o.ondone){try{o.ondone();}catch(e){}}}\n" +
@@ -1133,6 +1134,7 @@ public class Browser implements IPlugin, ISettingsProvider {
         Bundle saved;
         Bitmap thumb;
         String thumbUrl;      // адрес страницы, для которой сделан снимок thumb
+        int voiceStage;       // голосовой чат: 0 нет, 1 ждёт скрипт, 2 диктовка, 3 текст готов
         Bitmap icon;
         String uid = randHex(5);
         String iconHost;
@@ -1546,6 +1548,12 @@ public class Browser implements IPlugin, ISettingsProvider {
             sp.edit().putLong("last_stamp", stamp).apply();
             boolean replay = in == lastHandledIntent || (in.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
             lastHandledIntent = in;
+            long voiceId = in.getLongExtra("bmvoice", 0);
+            if (voiceId != 0) {         // кнопка «Голос по кругу»
+                if (!replay) voicePress(voiceId, in.getBooleanExtra("bmnext", false));
+                if (started) flushPanel();
+                return;
+            }
             long cycleId = in.getLongExtra("bmcycle", 0);
             if (cycleId != 0) {         // ярлык папки закладок: следующая закладка по кругу
                 if (!replay) cycleFolder(cycleId);
@@ -1690,6 +1698,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             saveTabs();
             for (Tab t : tabs) saveTabState(t, true);
             closed = true;
+            voiceAbort();
             if (fileCb != null) { fileCb.onReceiveValue(null); fileCb = null; }
             closeLayer(false);
             h.removeCallbacksAndMessages(null);
@@ -4008,6 +4017,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 t.loading = true;
                 t.progress = 5;
                 updateLoadDots();
+                if (t.voiceStage >= 2) { t.voiceStage = 3; if (t == voiceTab) voiceAbort(); }     // страницу перезагрузили
                 injectScripts(t, url, true);
                 refreshDark(t, url);
                 if (t == cur) refreshUi();
@@ -5189,6 +5199,29 @@ public class Browser implements IPlugin, ISettingsProvider {
                     for (String k : values().getAll().keySet()) if (k.startsWith(prefix)) a.put(k.substring(prefix.length()));
                 }
                 return forJs(a.toString());
+            }
+
+            @JavascriptInterface public boolean voiceArmed(String nonce) {
+                return inj(nonce) != null && t.voiceStage == 1;
+            }
+
+            @JavascriptInterface public void voiceStart(String nonce) {
+                if (inj(nonce) == null) return;
+                h.post(new Runnable() { @Override public void run() {
+                    if (!closed && t == cur && t.voiceStage > 0) BrowserView.this.voiceStart(t);
+                } });
+            }
+
+            @JavascriptInterface public void voiceStop(String nonce) {
+                if (inj(nonce) == null) return;
+                h.post(new Runnable() { @Override public void run() { if (t == voiceTab) BrowserView.this.voiceStop(); } });
+            }
+
+            @JavascriptInterface public void voiceStage(String nonce, final int stage) {
+                if (inj(nonce) == null) return;
+                h.post(new Runnable() { @Override public void run() {
+                    if (t.voiceStage > 0) t.voiceStage = stage;
+                } });
             }
 
             @JavascriptInterface public void registerMenu(String nonce, int id, String name) {
@@ -7713,18 +7746,184 @@ public class Browser implements IPlugin, ISettingsProvider {
         }
 
         /** Нажатие на ярлык папки, кнопку пульта или 🔁 в папке: открывает следующую закладку в новой вкладке. */
-        private void cycleFolder(long folderId) {
+        private Tab cycleFolder(long folderId) {
             loadBookmarks();
             Bookmark f = findBookmark(folderId);
-            if (f == null || !f.folder) { toast("Папка закладок не найдена"); return; }
+            if (f == null || !f.folder) { toast("Папка закладок не найдена"); return null; }
             Bookmark b = nextInFolder(f);
-            if (b == null) return;
+            if (b == null) return null;
             int pr = bookmarkProfile(b);
             wantPanel = false;
             closeLayer(false);
             newTabGroupHint = -1;
             int g = f.gid != 0 && groupById(f.gid) != null ? f.gid : newTabGroup(cur);
-            newTab(b.url, pr, null, true, g);
+            return newTab(b.url, pr, null, true, g);
+        }
+
+        // ------------------------------------------------------------ голосовой чат по кнопке пульта (скрипт voice-chat)
+
+        private android.speech.SpeechRecognizer voiceRec;
+        private Tab voiceTab;                   // вкладка, для которой идёт диктовка
+        private Tab voiceLast;                  // вкладка, открытая последним нажатием
+        private final StringBuilder voiceText = new StringBuilder();
+        private String voicePartial = "";
+        private boolean voiceStopping;
+        private int voiceEngine, voiceSilence, voiceRun;
+
+        /** next=false: в открытом голосовом чате это очередной шаг разговора; next=true: всегда следующая закладка. */
+        private void voicePress(long folderId, boolean next) {
+            if (!next && cur != null && cur.wv != null) {
+                if (cur.voiceStage >= 2) { voiceSend(cur, "press", ""); return; }
+                if (cur.voiceStage == 1) { toast("Чат ещё загружается"); return; }
+            }
+            voiceAbort();
+            if (voiceLast != null) {
+                voiceLast.voiceStage = voiceLast.voiceStage >= 2 ? 3 : 0;     // к старому чату можно вернуться и продолжить
+                voiceSend(voiceLast, "abort", "");
+            }
+            if (act.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                act.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 7301);
+                toast("Разрешите микрофон и нажмите кнопку ещё раз");
+                return;
+            }
+            final Tab t = cycleFolder(folderId);
+            voiceLast = t;
+            if (t == null) return;
+            t.voiceStage = 1;
+            h.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (!closed && t == voiceLast && t.voiceStage == 1) {
+                        t.voiceStage = 0;
+                        toast("Скрипт voice-chat не запустился на этой странице");
+                    }
+                }
+            }, 35000);
+        }
+
+        private void voiceSend(Tab t, String type, String text) {
+            if (closed || t == null || t.wv == null) return;
+            t.wv.evaluateJavascript("try{window.dispatchEvent(new CustomEvent('ua-voice',{detail:{type:" + q(type)
+                    + ",text:" + q(text) + "}}))}catch(e){}", null);
+        }
+
+        private void voiceStart(Tab t) {
+            voiceAbort();
+            voiceTab = t;
+            t.voiceStage = 2;
+            voiceText.setLength(0);
+            voicePartial = "";
+            voiceStopping = false;
+            voiceEngine = 0;
+            voiceSilence = 0;
+            voiceListen(voiceRun);
+        }
+
+        private void voiceDestroy() {
+            android.speech.SpeechRecognizer r = voiceRec;
+            voiceRec = null;
+            if (r != null) {
+                try { r.cancel(); } catch (Throwable ignored) { }
+                try { r.destroy(); } catch (Throwable ignored) { }
+            }
+        }
+
+        private void voiceAbort() {
+            voiceRun++;                 // отменяет отложенные перезапуски
+            voiceTab = null;
+            voiceDestroy();
+        }
+
+        private void voiceListen(final int run) {
+            if (closed || run != voiceRun || voiceTab == null) return;
+            voiceDestroy();
+            boolean offline = Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(act);
+            int engines = offline ? 2 : 1;
+            try {
+                final android.speech.SpeechRecognizer mine = offline && voiceEngine == 0
+                        ? android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(act)
+                        : android.speech.SpeechRecognizer.createSpeechRecognizer(act);
+                voiceRec = mine;
+                final int count = engines;
+                mine.setRecognitionListener(new android.speech.RecognitionListener() {
+                    @Override public void onResults(Bundle b) {
+                        if (mine != voiceRec) return;
+                        String s = first(b);
+                        voiceAdd(s.length() > 0 ? s : voicePartial);
+                        voiceSilence = 0;
+                        voiceNext(run);
+                    }
+                    @Override public void onError(int error) {
+                        if (mine != voiceRec) return;
+                        voiceAdd(voicePartial);
+                        boolean silent = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH
+                                || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                        if (voiceStopping || (silent && ++voiceSilence < 20)) { voiceNext(run); return; }
+                        if (!silent && ++voiceEngine < count) { voiceNext(run); return; }
+                        if (silent || voiceText.length() > 0) voiceDeliver();
+                        else {
+                            Tab t = voiceTab;
+                            voiceAbort();
+                            voiceSend(t, "error", "код " + error);
+                        }
+                    }
+                    @Override public void onPartialResults(Bundle b) {
+                        if (mine == voiceRec && first(b).length() > 0) voicePartial = first(b);
+                    }
+                    @Override public void onReadyForSpeech(Bundle p) { }
+                    @Override public void onBeginningOfSpeech() { }
+                    @Override public void onRmsChanged(float v) { }
+                    @Override public void onBufferReceived(byte[] b) { }
+                    @Override public void onEndOfSpeech() { }
+                    @Override public void onEvent(int type, Bundle p) { }
+                    private String first(Bundle b) {
+                        ArrayList<String> l = b == null ? null : b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                        return l == null || l.isEmpty() || l.get(0) == null ? "" : l.get(0).trim();
+                    }
+                });
+                mine.startListening(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, act.getPackageName()));
+            } catch (Throwable e) {
+                Tab t = voiceTab;
+                voiceAbort();
+                voiceSend(t, "error", String.valueOf(e.getMessage()));
+            }
+        }
+
+        private void voiceAdd(String s) {
+            voicePartial = "";
+            if (s.length() == 0) return;
+            if (voiceText.length() > 0) voiceText.append(' ');
+            voiceText.append(s);
+        }
+
+        /** Распознаватель сам замолкает на паузах: пока кнопку не нажали, запускаем снова. */
+        private void voiceNext(final int run) {
+            if (voiceStopping) { voiceDeliver(); return; }
+            voiceDestroy();
+            h.postDelayed(new Runnable() { @Override public void run() { voiceListen(run); } }, 150);
+        }
+
+        private void voiceStop() {
+            if (voiceTab == null) return;
+            voiceStopping = true;
+            if (voiceRec == null) { voiceDeliver(); return; }
+            try { voiceRec.stopListening(); } catch (Throwable ignored) { }
+            final int run = voiceRun;
+            h.postDelayed(new Runnable() {          // если распознаватель не ответил
+                @Override public void run() {
+                    if (run == voiceRun && voiceTab != null) { voiceAdd(voicePartial); voiceDeliver(); }
+                }
+            }, 2500);
+        }
+
+        private void voiceDeliver() {
+            Tab t = voiceTab;
+            String s = voiceText.toString();
+            voiceAbort();
+            voiceSend(t, "text", s);
         }
 
         /** 🔁 на экране новой вкладки: следующая закладка открывается в этой же пустой вкладке. */
