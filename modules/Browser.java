@@ -162,6 +162,12 @@ import java.util.regex.Pattern;
  * (события start/end/error приходят из движка). Воспроизведение звука страницей разрешено без касания.
  */
 public class Browser implements IPlugin, ISettingsProvider {
+    /** Без кадров экрана requestAnimationFrame молчит: запасной таймер не даёт циклам скриптов встать. */
+    private static final String RAF_JS = "(function(){var n=window.requestAnimationFrame.bind(window),c=window.cancelAnimationFrame.bind(window),m=new Map(),i=0;"
+            + "window.requestAnimationFrame=function(f){var k=++i;function run(t){var e=m.get(k);if(!e)return;m.delete(k);c(e[0]);clearTimeout(e[1]);f(t)}"
+            + "m.set(k,[n(run),setTimeout(function(){run(performance.now())},250)]);return k};"
+            + "window.cancelAnimationFrame=function(k){var e=m.get(k);if(e){m.delete(k);c(e[0]);clearTimeout(e[1])}}})();";
+
 
     private static final String PREFS = "module________";
     private static final String VALUES_PREFS = "module_________values";
@@ -439,6 +445,8 @@ public class Browser implements IPlugin, ISettingsProvider {
                 "Системные панели скрыты", false));
         l.add(SettingItem.toggle("autohide_dock", "👻 Прятать кнопку при прокрутке",
                 "Кнопка прячется, когда страницу листают вниз, и возвращается при прокрутке вверх или в начале страницы", true));
+        l.add(SettingItem.toggle("keep_alive", "🔋 Работать с выключенным экраном",
+                "Страницы и скрипты не засыпают и держатся в памяти после закрытия окна. Расходует батарею", true));
         l.add(SettingItem.toggle("force_zoom", "🔍 Масштабирование на всех сайтах",
                 "Разрешает масштаб щипком и там, где страница запретила его (user-scalable=no); применяется при загрузке страницы", true));
         l.add(SettingItem.toggle("links_by_scripts", "🔗 Ссылки только через скрипты",
@@ -1500,7 +1508,7 @@ public class Browser implements IPlugin, ISettingsProvider {
          * Вызывать в потоке интерфейса.
          */
         boolean runCommand(String name) {
-            if (name == null || closed || detached) return false;
+            if (name == null || closed || (detached && !name.startsWith("scroll_"))) return false;
             if (!sp.getBoolean("external_commands", true)) return false;
             String n = name.trim().toLowerCase(Locale.ROOT);
             Tab t = cur;
@@ -1529,8 +1537,8 @@ public class Browser implements IPlugin, ISettingsProvider {
                 if (t.loading) t.wv.stopLoading(); else reloadTab(t);
                 return true;
             }
-            if (n.equals("scroll_down")) { t.wv.pageDown(false); return true; }
-            if (n.equals("scroll_up")) { t.wv.pageUp(false); return true; }
+            if (n.equals("scroll_down")) { jump(t.wv, 1); return true; }
+            if (n.equals("scroll_up")) { jump(t.wv, -1); return true; }
             if (n.equals("scroll_top")) { t.wv.pageUp(true); return true; }
             if (n.equals("scroll_bottom")) { t.wv.pageDown(true); return true; }
             if (n.startsWith("page:")) {
@@ -1539,6 +1547,13 @@ public class Browser implements IPlugin, ISettingsProvider {
                 return true;
             }
             return false;
+        }
+
+        /** Мгновенный прыжок почти на экран, без анимации. */
+        @SuppressWarnings("deprecation")
+        private void jump(WebView w, int dir) {
+            int max = Math.max(0, (int) (w.getContentHeight() * w.getScale()) - w.getHeight());
+            w.scrollTo(w.getScrollX(), Math.max(0, Math.min(max, w.getScrollY() + dir * w.getHeight() * 9 / 10)));
         }
 
         void handleIntent(Intent in) {
@@ -1631,7 +1646,27 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         // ------------------------------------------------------------ удержание страниц в памяти при закрытии окна
 
-        boolean keepAlive() { return false; }       // удержание убрано: не помогало и занимало память
+        boolean keepAlive() { return sp.getBoolean("keep_alive", true); }
+
+        /** Служба хоста: процесс не засыпает и не выгружается, пока открыт браузер. */
+        private void keepService(boolean on) {
+            if (on && Build.VERSION.SDK_INT >= 23) try {        // самый частый режим экрана из доступных
+                android.view.Display d = act.getWindowManager().getDefaultDisplay();
+                android.view.Display.Mode cur = d.getMode(), best = cur;
+                for (android.view.Display.Mode m : d.getSupportedModes())
+                    if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                            && m.getRefreshRate() > best.getRefreshRate()) best = m;
+                android.view.WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+                lp.preferredDisplayModeId = best.getModeId();
+                act.getWindow().setAttributes(lp);
+            } catch (Throwable ignored) { }
+            try {
+                Context c = act.getApplicationContext();
+                Intent i = new Intent().setClassName(c.getPackageName(), "im.manus.universalhost.BrowserKeepService");
+                if (on && keepAlive()) { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i); }
+                else c.stopService(i);
+            } catch (Throwable ignored) { }
+        }
 
         boolean isDetached() { return detached && !closed; }
 
@@ -1661,6 +1696,7 @@ public class Browser implements IPlugin, ISettingsProvider {
         void attach(Activity a, Intent in) {
             act = a;
             detached = false;
+            keepService(true);
             for (Tab t : tabs) rebaseContext(t.wv, a);
             configureWindow();
             applyFullscreen();
@@ -1698,6 +1734,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             saveTabs();
             for (Tab t : tabs) saveTabState(t, true);
             closed = true;
+            keepService(false);
             voiceAbort();
             if (fileCb != null) { fileCb.onReceiveValue(null); fileCb = null; }
             closeLayer(false);
@@ -1715,6 +1752,7 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         void applySettingsLive() {
             boolean ttsEnabled = sp.getBoolean("tts_bridge", true);
+            keepService(true);
             if (detached && !keepAlive()) {          // удержание выключили, пока окна нет: страницы отпускаем
                 view = null;
                 shutdown();
@@ -3880,7 +3918,12 @@ public class Browser implements IPlugin, ISettingsProvider {
         @SuppressWarnings({"deprecation", "SetJavaScriptEnabled"})
         private void ensureWebView(final Tab t, boolean load) {
             if (t.wv != null) return;
-            final WebView w = new WebView(new android.content.MutableContextWrapper(act));      // контекст подменяется при смене окна хоста
+            final WebView w = new WebView(new android.content.MutableContextWrapper(act)) {   // контекст подменяется при смене окна хоста
+                @Override protected void onWindowVisibilityChanged(int v) {
+                    super.onWindowVisibilityChanged(keepAlive() ? View.VISIBLE : v);      // экран выключен, а страница считает себя видимой
+                }
+            };
+            keepService(true);
             t.wv = w;
             applyRendererPolicy(w);
             w.setTag(t);
@@ -3914,6 +3957,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             s.setDisplayZoomControls(false);
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
             s.setMediaPlaybackRequiresUserGesture(false);   // скрипты запускают звук (new Audio().play()) не из касания
+            if (keepAlive()) addDocStart(w, RAF_JS);
             w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             w.setOverScrollMode(View.OVER_SCROLL_NEVER);
             applyUserAgent(t);

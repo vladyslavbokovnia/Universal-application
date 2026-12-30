@@ -145,6 +145,10 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             {"quick_settings", "⚙️ Быстрые настройки"}, {"lock", "🔒 Экран: выключить / включить"}, {"screenshot", "📸 Скриншот"},
             {"power", "⏻ Меню питания"}, {"flashlight", "🔦 Фонарик"},
             {"swipe_up", "⬆️ Прокрутка вниз (свайп вверх)"}, {"swipe_down", "⬇️ Прокрутка вверх (свайп вниз)"},
+            {"br:scroll_down", "⏬ Браузер: экран вниз"}, {"br:scroll_up", "⏫ Браузер: экран вверх"},
+            {"br:scroll_top", "🔝 Браузер: в начало"}, {"br:scroll_bottom", "🔚 Браузер: в конец"},
+            {"br:next_tab", "📑 Браузер: следующая вкладка"}, {"br:prev_tab", "📄 Браузер: предыдущая вкладка"},
+            {"br:reload", "🔄 Браузер: обновить"},
             {"profile_next", "🔁 Профиль: следующий"}, {"profile_1", "1️⃣ Профиль 1"}, {"profile_2", "2️⃣ Профиль 2"},
             {"profile_3", "3️⃣ Профиль 3"}, {"profile_linux", "🐧 Режим Linux (все кнопки в Linux)"}, {"profile_auto", "🅰️ Профиль: автоматически"},
     };
@@ -219,7 +223,8 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     /** Действия, которые повторяются, пока кнопка геймпада удерживается (если на неё нет двойного и долгого). */
     private static boolean isRepeatable(String fn) {
         return "vol_up".equals(fn) || "vol_down".equals(fn) || "seek_fwd".equals(fn) || "seek_back".equals(fn)
-                || "ap:seek_fwd".equals(fn) || "ap:seek_back".equals(fn) || "swipe_up".equals(fn) || "swipe_down".equals(fn);
+                || "ap:seek_fwd".equals(fn) || "ap:seek_back".equals(fn) || "swipe_up".equals(fn) || "swipe_down".equals(fn)
+                || "br:scroll_down".equals(fn) || "br:scroll_up".equals(fn);
     }
 
     /** Кнопки на схеме: id, подпись, x, y, радиус (поле 1000 × 1500). */
@@ -316,7 +321,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
     private final Runnable readyCb = new Runnable() { @Override public void run() { startReader(); startGrab(); } };
 
     @Override public String getName() { return NAME; }
-    @Override public int getVersion() { return 8; }
+    @Override public int getVersion() { return 9; }
     @Override public String getDescription() {
         return "Геймпад и пульт, мост кнопок в Linux, мост USB (ADB), команды телефона";
     }
@@ -2739,7 +2744,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             @Override public void run() {
                 if (!st.down || SystemClock.uptimeMillis() - t0 > 30000 || uiOpen > 0) { st.repeatT = null; return; }
                 JoysticksModule.this.run(fn);
-                main.postDelayed(this, 140);
+                main.postDelayed(this, fn.startsWith("br:") ? 60 : 140);
             }
         };
         main.postDelayed(st.repeatT, 450);
@@ -3017,6 +3022,10 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             return;
         }
         if ("dial".equals(fn)) { toggleDial(); return; }
+        if (fn.startsWith("br:")) {
+            c.sendBroadcast(new Intent("im.manus.universalhost.BROWSER_COMMAND").setPackage(c.getPackageName()).putExtra("cmd", fn.substring(3)));
+            return;
+        }
         if (fn.startsWith("bmf:")) { runFolder(fn.substring(4), "bmcycle"); return; }
         if (fn.startsWith("bmv:")) { runFolder(fn.substring(4), "bmvoice"); return; }
         if (fn.startsWith("bmn:")) { runFolder(fn.substring(4), "bmnext"); return; }
