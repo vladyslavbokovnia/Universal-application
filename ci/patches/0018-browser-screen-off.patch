@@ -63,19 +63,19 @@ diff --git a/modules/Browser.java b/modules/Browser.java
 +        l.add(SettingItem.toggle("keep_alive", "🔋 Работать с выключенным экраном",
 +                "Страницы и скрипты не засыпают и держатся в памяти после закрытия окна. Расходует батарею", true));
          l.add(SettingItem.toggle("force_zoom", "🔍 Масштабирование на всех сайтах",
-@@ -1500,3 +1508,3 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -1502,3 +1510,3 @@ public class Browser implements IPlugin, ISettingsProvider {
          boolean runCommand(String name) {
 -            if (name == null || closed || detached) return false;
 +            if (name == null || closed || (detached && !name.startsWith("scroll_"))) return false;
              if (!sp.getBoolean("external_commands", true)) return false;
-@@ -1529,4 +1537,4 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -1531,4 +1539,4 @@ public class Browser implements IPlugin, ISettingsProvider {
              }
 -            if (n.equals("scroll_down")) { t.wv.pageDown(false); return true; }
 -            if (n.equals("scroll_up")) { t.wv.pageUp(false); return true; }
 +            if (n.equals("scroll_down")) { jump(t.wv, 1); return true; }
 +            if (n.equals("scroll_up")) { jump(t.wv, -1); return true; }
              if (n.equals("scroll_top")) { t.wv.pageUp(true); return true; }
-@@ -1541,2 +1549,9 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -1543,2 +1551,9 @@ public class Browser implements IPlugin, ISettingsProvider {
  
 +        /** Мгновенный прыжок почти на экран, без анимации. */
 +        @SuppressWarnings("deprecation")
@@ -85,7 +85,7 @@ diff --git a/modules/Browser.java b/modules/Browser.java
 +        }
 +
          void handleIntent(Intent in) {
-@@ -1625,3 +1640,23 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -1633,3 +1648,23 @@ public class Browser implements IPlugin, ISettingsProvider {
  
 -        boolean keepAlive() { return false; }       // удержание убрано: не помогало и занимало память
 +        boolean keepAlive() { return sp.getBoolean("keep_alive", true); }
@@ -110,19 +110,19 @@ diff --git a/modules/Browser.java b/modules/Browser.java
 +            } catch (Throwable ignored) { }
 +        }
  
-@@ -1655,2 +1690,3 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -1663,2 +1698,3 @@ public class Browser implements IPlugin, ISettingsProvider {
              detached = false;
 +            keepService(true);
              for (Tab t : tabs) rebaseContext(t.wv, a);
-@@ -1692,2 +1728,3 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -1700,2 +1736,3 @@ public class Browser implements IPlugin, ISettingsProvider {
              closed = true;
 +            keepService(false);
-             if (fileCb != null) { fileCb.onReceiveValue(null); fileCb = null; }
-@@ -1708,2 +1745,3 @@ public class Browser implements IPlugin, ISettingsProvider {
+             voiceAbort();
+@@ -1717,2 +1754,3 @@ public class Browser implements IPlugin, ISettingsProvider {
              boolean ttsEnabled = sp.getBoolean("tts_bridge", true);
 +            keepService(true);
              if (detached && !keepAlive()) {          // удержание выключили, пока окна нет: страницы отпускаем
-@@ -3809,3 +3847,8 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -3882,3 +3920,8 @@ public class Browser implements IPlugin, ISettingsProvider {
              if (t.wv != null) return;
 -            final WebView w = new WebView(new android.content.MutableContextWrapper(act));      // контекст подменяется при смене окна хоста
 +            final WebView w = new WebView(new android.content.MutableContextWrapper(act)) {   // контекст подменяется при смене окна хоста
@@ -132,7 +132,7 @@ diff --git a/modules/Browser.java b/modules/Browser.java
 +            };
 +            keepService(true);
              t.wv = w;
-@@ -3843,2 +3886,3 @@ public class Browser implements IPlugin, ISettingsProvider {
+@@ -3916,2 +3959,3 @@ public class Browser implements IPlugin, ISettingsProvider {
              s.setMediaPlaybackRequiresUserGesture(false);   // скрипты запускают звук (new Audio().play()) не из касания
 +            if (keepAlive()) addDocStart(w, RAF_JS);
              w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
@@ -168,4 +168,4 @@ diff --git a/modules/JoysticksModule.java b/modules/JoysticksModule.java
 +            c.sendBroadcast(new Intent("im.manus.universalhost.BROWSER_COMMAND").setPackage(c.getPackageName()).putExtra("cmd", fn.substring(3)));
 +            return;
 +        }
-         if (fn.startsWith("bmf:")) { runFolder(fn.substring(4)); return; }
+         if (fn.startsWith("bmf:")) { runFolder(fn.substring(4), "bmcycle"); return; }
