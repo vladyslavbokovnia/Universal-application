@@ -2733,28 +2733,6 @@ public class Browser implements IPlugin, ISettingsProvider {
             final int sel = bookmarkTargetProfile();
             List<View> cells = new ArrayList<View>();
 
-            View pb = profileBadge(sel, 56);
-            pb.setClickable(true);
-            pb.setFocusable(true);
-            pb.setContentDescription("Профиль: " + profileName(sel) + ". Нажмите, чтобы выбрать другой"
-                    + (forNew ? "" : ". Адрес страницы останется, сменится профиль"));
-            pb.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    final String draft = box.getText().toString();
-                    final Tab keepNew = pendingNew, keepFrom = pendingFrom;     // closeLayer(false) при выборе профиля их обнуляет
-                    chooseProfile(forNew ? "Профиль новой вкладки" : "Профиль этой страницы и закладок", new Pick() {
-                        @Override public void on(int idx) {
-                            bmProfile = idx;
-                            pendingNew = keepNew;
-                            pendingFrom = keepFrom;
-                            startDraft = draft;
-                            showStart(forNew, false);
-                        }
-                    });
-                }
-            });
-            cells.add(pb);
-
             final BmDrag drag = new BmDrag(new Runnable() {
                 @Override public void run() { showStart(forNew, false); }
             });
@@ -2773,6 +2751,19 @@ public class Browser implements IPlugin, ISettingsProvider {
                 });
                 drag.addTarget(up, null);
                 cells.add(up);
+
+                TextView loop = glyph("🔁", C_TEXT);      // то же действие, что у кнопки пульта и ярлыка папки
+                loop.setBackground(round(C_SURFACE2, 28, C_TEXT, 2));
+                loop.setClickable(true);
+                loop.setFocusable(true);
+                loop.setContentDescription("Запуск по кругу: открыть следующую закладку этой папки");
+                final long folderId = bmOpenFolder;
+                loop.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (forNew && cur != null) cycleFolderHere(folderId); else cycleFolder(folderId);
+                    }
+                });
+                cells.add(loop);
             }
             for (final Bookmark b : visibleBookmarks()) {
                 View ic = bookmarkIcon(b, 56);
@@ -2823,6 +2814,9 @@ public class Browser implements IPlugin, ISettingsProvider {
             grid.setOrientation(LinearLayout.VERTICAL);
             grid.setPadding(0, dp(16), 0, dp(24));
             sv.addView(grid, new ViewGroup.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
+            plp.topMargin = dp(12);
+            root.addView(profilePanel(sel, forNew, box), plp);
             final int cols = 4;
             LinearLayout row = null;
             for (int i = 0; i < cells.size(); i++) {
@@ -2851,6 +2845,64 @@ public class Browser implements IPlugin, ISettingsProvider {
                     }
                 }, 200);
             }
+        }
+
+        /**
+         * Профили на экране закладок: значки того же размера, что и закладки, с названиями, в общей рамке.
+         * Выбранный отмечен толстой рамкой, галочкой и жирным названием (видно и на чёрно-белом экране).
+         */
+        private View profilePanel(final int sel, final boolean forNew, final EditText box) {
+            final HorizontalScrollView hs = new HorizontalScrollView(act);
+            hs.setHorizontalScrollBarEnabled(false);
+            hs.setBackground(round(Color.TRANSPARENT, 24, C_TEXT2, 1));
+            hs.setPadding(dp(4), dp(4), dp(4), dp(4));
+            LinearLayout r = new LinearLayout(act);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            hs.addView(r, new ViewGroup.LayoutParams(-2, -2));
+            View chosen = null;
+            for (int i = 0; i < PROFILES; i++) {
+                final int idx = i;
+                final boolean on = idx == sel;
+                final boolean ok = idx == 0 || Profiles.supported();
+                LinearLayout tile = new LinearLayout(act);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER_HORIZONTAL);
+                tile.setPadding(dp(4), dp(8), dp(4), dp(6));
+                if (on) tile.setBackground(round(C_SURFACE2, 20, C_TEXT, 3));
+                tile.addView(profileBadge(idx, 56), new LinearLayout.LayoutParams(dp(56), dp(56)));
+                TextView name = new TextView(act);
+                name.setText((on ? "✔ " : "") + profileName(idx));
+                name.setTextColor(on ? C_TEXT : C_TEXT2);
+                if (on) name.setTypeface(name.getTypeface(), android.graphics.Typeface.BOLD);
+                name.setTextSize(12);
+                name.setGravity(Gravity.CENTER);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2);
+                nlp.topMargin = dp(4);
+                tile.addView(name, nlp);
+                if (!ok) tile.setAlpha(0.4f);
+                tile.setClickable(true);
+                tile.setFocusable(true);
+                tile.setContentDescription("Профиль: " + profileName(idx) + (on ? ", выбран" : "")
+                        + (ok ? "" : ", недоступен, нет изоляции сессий"));
+                tile.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (!ok) { toast(Profiles.status()); return; }
+                        bmProfile = idx;
+                        sp.edit().putInt("last_profile", idx).apply();
+                        startDraft = box.getText().toString();
+                        showStart(forNew, false);
+                    }
+                });
+                r.addView(tile, new LinearLayout.LayoutParams(dp(78), -2));
+                if (on) chosen = tile;
+            }
+            final View show = chosen;
+            if (show != null) hs.post(new Runnable() {
+                @Override public void run() { hs.scrollTo(Math.max(0, show.getLeft() - (hs.getWidth() - show.getWidth()) / 2), 0); }
+            });
+            return hs;
         }
 
         /** Своя картинка для значка закладки: квадрат из середины выбранной картинки. */
@@ -7634,26 +7686,46 @@ public class Browser implements IPlugin, ISettingsProvider {
             }
         }
 
-        /** Нажатие на ярлык папки: открывает следующую по порядку закладку папки (после последней снова первая). */
-        private void cycleFolder(long folderId) {
-            loadBookmarks();
-            Bookmark f = findBookmark(folderId);
-            if (f == null || !f.folder) { toast("Папка закладок не найдена"); return; }
+        /** Следующая по порядку закладка папки (после последней снова первая); null: открыть нечего, причина уже показана. */
+        private Bookmark nextInFolder(Bookmark f) {
             List<Bookmark> kids = new ArrayList<Bookmark>();
             for (Bookmark b : bookmarks) if (b.parent == f.id && !b.folder && b.url.length() > 0) kids.add(b);
-            if (kids.isEmpty()) { toast("В папке нет закладок"); return; }
+            if (kids.isEmpty()) { toast("В папке нет закладок"); return null; }
             long last = sp.getLong("bm_cycle_" + f.id, 0);
             int idx = 0;
             for (int i = 0; i < kids.size(); i++) if (kids.get(i).id == last) idx = (i + 1) % kids.size();
             Bookmark b = kids.get(idx);
-            int pr = bookmarkProfile(b);
-            if (pr != 0 && !Profiles.supported()) { toast(Profiles.status()); return; }
+            if (bookmarkProfile(b) != 0 && !Profiles.supported()) { toast(Profiles.status()); return null; }
             sp.edit().putLong("bm_cycle_" + f.id, b.id).apply();
+            return b;
+        }
+
+        /** Нажатие на ярлык папки, кнопку пульта или 🔁 в папке: открывает следующую закладку в новой вкладке. */
+        private void cycleFolder(long folderId) {
+            loadBookmarks();
+            Bookmark f = findBookmark(folderId);
+            if (f == null || !f.folder) { toast("Папка закладок не найдена"); return; }
+            Bookmark b = nextInFolder(f);
+            if (b == null) return;
+            int pr = bookmarkProfile(b);
             wantPanel = false;
             closeLayer(false);
             newTabGroupHint = -1;
             int g = f.gid != 0 && groupById(f.gid) != null ? f.gid : newTabGroup(cur);
             newTab(b.url, pr, null, true, g);
+        }
+
+        /** 🔁 на экране новой вкладки: следующая закладка открывается в этой же пустой вкладке. */
+        private void cycleFolderHere(long folderId) {
+            Bookmark f = findBookmark(folderId);
+            if (f == null || cur == null) return;
+            Bookmark b = nextInFolder(f);
+            if (b == null) return;
+            closeLayer(false);
+            applyStartProfile();
+            if (b.pp >= 0) switchProfile(cur, b.pp);
+            if (f.gid != 0 && groupById(f.gid) != null) cur.group = f.gid;
+            navigate(cur, b.url);
         }
 
         // ------------------------------------------------------------ закладки: перетаскивание значков и папки
