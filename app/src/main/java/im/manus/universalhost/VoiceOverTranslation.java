@@ -303,9 +303,9 @@ public class VoiceOverTranslation implements IPlugin, ISettingsProvider, IMainVi
             @Override public void run() {
                 try {
                     ((ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("vot", text));
-                    Toast.makeText(app, "Журнал скопирован (" + logSize() + " строк)", Toast.LENGTH_LONG).show();
+                    HostToast.show(app, "Журнал скопирован (" + logSize() + " строк)", Toast.LENGTH_LONG);
                 } catch (Throwable e) {
-                    Toast.makeText(app, "Не удалось скопировать: " + e, Toast.LENGTH_LONG).show();
+                    HostToast.show(app, "Не удалось скопировать: " + e, Toast.LENGTH_LONG);
                 }
             }
         });
@@ -1019,8 +1019,8 @@ public class VoiceOverTranslation implements IPlugin, ISettingsProvider, IMainVi
                     // уведомления без текста: только эмодзи (хост с YtNotify); со старым хостом показывается как раньше
                     String g;
                     try { g = im.manus.universalhost.YtNotify.glyphs(s); } catch (Throwable e) { g = null; }
-                    if (g == null) Toast.makeText(c, s, Toast.LENGTH_LONG).show();
-                    else Toast.makeText(c, g.length() == 0 ? "🗣" : g, Toast.LENGTH_SHORT).show();
+                    if (g == null) HostToast.show(c, s, Toast.LENGTH_LONG);
+                    else HostToast.show(c, g.length() == 0 ? "🗣" : g, Toast.LENGTH_SHORT);
                 } catch (Throwable ignored) { }
             }
         });

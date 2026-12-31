@@ -47,7 +47,7 @@ public final class YtNotify {
         final Context app = ctx.getApplicationContext();
         H.post(new Runnable() {
             @Override public void run() {
-                try { Toast.makeText(app, out, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) { }
+                try { HostToast.show(app, out, Toast.LENGTH_SHORT); } catch (Throwable ignored) { }
             }
         });
     }

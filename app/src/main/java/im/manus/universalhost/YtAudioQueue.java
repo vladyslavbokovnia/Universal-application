@@ -976,7 +976,7 @@ public final class YtAudioQueue {
             @Override public void run() {
                 // уведомления без текста: от строки остаются только эмодзи и значки
                 String g = YtNotify.glyphs(s);
-                try { Toast.makeText(app, g.length() == 0 ? "🔔" : g, Toast.LENGTH_SHORT).show(); } catch (Throwable t) { }
+                try { HostToast.show(app, g.length() == 0 ? "🔔" : g, Toast.LENGTH_SHORT); } catch (Throwable t) { }
             }
         });
     }
