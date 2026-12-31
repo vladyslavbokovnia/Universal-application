@@ -1,0 +1,46 @@
+diff --git a/app/src/main/java/im/manus/universalhost/YtAudioQueue.java b/app/src/main/java/im/manus/universalhost/YtAudioQueue.java
+--- a/app/src/main/java/im/manus/universalhost/YtAudioQueue.java
++++ b/app/src/main/java/im/manus/universalhost/YtAudioQueue.java
+@@ -800,6 +800,6 @@
+                 // уведомления без текста: от строки остаются только эмодзи и значки
+                 String g = YtNotify.glyphs(s);
+-                try { Toast.makeText(app, g.length() == 0 ? "🔔" : g, Toast.LENGTH_SHORT).show(); } catch (Throwable t) { }
++                try { HostToast.show(app, g.length() == 0 ? "🔔" : g, Toast.LENGTH_SHORT); } catch (Throwable t) { }
+             }
+         });
+     }
+diff --git a/app/src/main/java/im/manus/universalhost/YtNotify.java b/app/src/main/java/im/manus/universalhost/YtNotify.java
+--- a/app/src/main/java/im/manus/universalhost/YtNotify.java
++++ b/app/src/main/java/im/manus/universalhost/YtNotify.java
+@@ -56,6 +56,6 @@
+         H.post(new Runnable() {
+             @Override public void run() {
+-                try { Toast.makeText(app, out, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) { }
++                try { HostToast.show(app, out, Toast.LENGTH_SHORT); } catch (Throwable ignored) { }
+             }
+         });
+     }
+diff --git a/app/src/main/java/im/manus/universalhost/VoiceOverTranslation.java b/app/src/main/java/im/manus/universalhost/VoiceOverTranslation.java
+--- a/app/src/main/java/im/manus/universalhost/VoiceOverTranslation.java
++++ b/app/src/main/java/im/manus/universalhost/VoiceOverTranslation.java
+@@ -256,8 +256,8 @@
+                 try {
+                     ((ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("vot", text));
+-                    Toast.makeText(app, "Журнал скопирован (" + logSize() + " строк)", Toast.LENGTH_LONG).show();
++                    HostToast.show(app, "Журнал скопирован (" + logSize() + " строк)", Toast.LENGTH_LONG);
+                 } catch (Throwable e) {
+-                    Toast.makeText(app, "Не удалось скопировать: " + e, Toast.LENGTH_LONG).show();
++                    HostToast.show(app, "Не удалось скопировать: " + e, Toast.LENGTH_LONG);
+                 }
+             }
+         });
+@@ -900,7 +900,7 @@
+                     String g;
+                     try { g = im.manus.universalhost.YtNotify.glyphs(s); } catch (Throwable e) { g = null; }
+-                    if (g == null) Toast.makeText(c, s, Toast.LENGTH_LONG).show();
+-                    else Toast.makeText(c, g.length() == 0 ? "🗣" : g, Toast.LENGTH_SHORT).show();
++                    if (g == null) HostToast.show(c, s, Toast.LENGTH_LONG);
++                    else HostToast.show(c, g.length() == 0 ? "🗣" : g, Toast.LENGTH_SHORT);
+                 } catch (Throwable ignored) { }
+             }
+         });
