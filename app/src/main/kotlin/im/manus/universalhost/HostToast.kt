@@ -82,7 +82,27 @@ object HostToast {
         return try {
             val wm = c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val v = OutlineText(c, text, p.getInt("size", 1), p.getBoolean("dark", false))
-            wm.addView(v, params)
+            try {
+                wm.addView(v, params)
+            } catch (first: Throwable) {
+                // Некоторые прошивки отклоняют TYPE_ACCESSIBILITY_OVERLAY для вызова из
+                // динамического DEX-модуля. Повторяем показ обычным прозрачным overlay,
+                // вместо того чтобы HostToast.show() переключался на белый системный Toast.
+                if (service == null || !Settings.canDrawOverlays(c) || Build.VERSION.SDK_INT < 26) {
+                    throw first
+                }
+                val fallback = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    PixelFormat.TRANSLUCENT
+                )
+                fallback.gravity = params.gravity
+                fallback.y = params.y
+                fallback.windowAnimations = 0
+                if (Build.VERSION.SDK_INT >= 31) fallback.alpha = 0.8f
+                wm.addView(v, fallback)
+            }
             view = v
             manager = wm
             val base = if (length == Toast.LENGTH_LONG) 3500L else 2000L
