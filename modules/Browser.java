@@ -1143,6 +1143,7 @@ public class Browser implements IPlugin, ISettingsProvider {
         Bitmap thumb;
         String thumbUrl;      // адрес страницы, для которой сделан снимок thumb
         int voiceStage;       // голосовой чат: 0 нет, 1 ждёт скрипт, 2 диктовка, 3 текст готов
+        String voiceHost;     // сайт этого чата
         Bitmap icon;
         String uid = randHex(5);
         String iconHost;
@@ -7812,12 +7813,19 @@ public class Browser implements IPlugin, ISettingsProvider {
         private final StringBuilder voiceText = new StringBuilder();
         private String voicePartial = "";
         private boolean voiceStopping;
-        private int voiceEngine, voiceSilence, voiceRun;
+        private int voiceEngine, voiceQuick, voiceBusy, voiceRun;
+        private long voiceHeardAt, voiceAskedAt;
+        private boolean voiceSpoke;
+        private final ArrayList<String> voiceEngines = new ArrayList<String>();  // "device", служба или "" (системная)
+        private final StringBuilder voiceErrors = new StringBuilder();
 
         /** next=false: в открытом голосовом чате это очередной шаг разговора; next=true: всегда следующая закладка. */
         private void voicePress(long folderId, boolean next) {
             if (!next && cur != null && cur.wv != null) {
-                if (cur.voiceStage >= 2) { voiceSend(cur, "press", ""); return; }
+                if (cur.voiceStage >= 2) {
+                    if (cur.voiceHost == null || cur.voiceHost.equals(voiceHostOf(cur))) { voiceSend(cur, "press", ""); return; }
+                    cur.voiceStage = 0;         // во вкладке уже другой сайт: чат закрыт, идём по кругу
+                }
                 if (cur.voiceStage == 1) { toast("Чат ещё загружается"); return; }
             }
             voiceAbort();
@@ -7850,16 +7858,47 @@ public class Browser implements IPlugin, ISettingsProvider {
                     + ",text:" + q(text) + "}}))}catch(e){}", null);
         }
 
+        private String voiceHostOf(Tab t) {
+            String u = t.wv == null ? null : t.wv.getUrl();
+            String host = u == null ? null : Uri.parse(u).getHost();
+            return host == null ? "" : host;
+        }
+
         private void voiceStart(Tab t) {
             voiceAbort();
             voiceTab = t;
             t.voiceStage = 2;
+            t.voiceHost = voiceHostOf(t);
             voiceText.setLength(0);
+            voiceErrors.setLength(0);
             voicePartial = "";
             voiceStopping = false;
             voiceEngine = 0;
-            voiceSilence = 0;
+            voiceQuick = 0;
+            voiceBusy = 0;
+            voiceHeardAt = android.os.SystemClock.elapsedRealtime();
+            voiceFindEngines();
             voiceListen(voiceRun);
+        }
+
+        /** Все распознаватели телефона: прошлый удачный, офлайн Android, службы Google, остальные, системный. */
+        private void voiceFindEngines() {
+            voiceEngines.clear();
+            if (Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(act)) voiceEngines.add("device");
+            int google = voiceEngines.size();
+            for (android.content.pm.ResolveInfo ri : act.getPackageManager()
+                    .queryIntentServices(new Intent("android.speech.RecognitionService"), 0)) {
+                String c = ri.serviceInfo.packageName + "/" + ri.serviceInfo.name;
+                if (c.startsWith("com.google.")) voiceEngines.add(google++, c); else voiceEngines.add(c);
+            }
+            voiceEngines.add("");
+            String good = sp.getString("voice_engine", null);
+            if (good != null && voiceEngines.remove(good)) voiceEngines.add(0, good);
+        }
+
+        private String voiceLang() {
+            String l = Locale.getDefault().getLanguage();
+            return "ru".equals(l) || "uk".equals(l) ? Locale.getDefault().toLanguageTag() : "ru-RU";
         }
 
         private void voiceDestroy() {
@@ -7880,41 +7919,63 @@ public class Browser implements IPlugin, ISettingsProvider {
         private void voiceListen(final int run) {
             if (closed || run != voiceRun || voiceTab == null) return;
             voiceDestroy();
-            boolean offline = Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(act);
-            int engines = offline ? 2 : 1;
+            if (voiceEngine >= voiceEngines.size()) { voiceFail(); return; }
+            final String engine = voiceEngines.get(voiceEngine);
+            voiceSpoke = false;
+            voiceAskedAt = android.os.SystemClock.elapsedRealtime();
             try {
-                final android.speech.SpeechRecognizer mine = offline && voiceEngine == 0
+                final android.speech.SpeechRecognizer mine = "device".equals(engine)
                         ? android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(act)
-                        : android.speech.SpeechRecognizer.createSpeechRecognizer(act);
+                        : engine.length() == 0 ? android.speech.SpeechRecognizer.createSpeechRecognizer(act)
+                        : android.speech.SpeechRecognizer.createSpeechRecognizer(act, android.content.ComponentName.unflattenFromString(engine));
+                final Intent ask = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, voiceLang())
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, act.getPackageName());
                 voiceRec = mine;
-                final int count = engines;
                 mine.setRecognitionListener(new android.speech.RecognitionListener() {
                     @Override public void onResults(Bundle b) {
                         if (mine != voiceRec) return;
                         String s = first(b);
-                        voiceAdd(s.length() > 0 ? s : voicePartial);
-                        voiceSilence = 0;
+                        if (s.length() == 0) s = voicePartial;
+                        if (s.length() > 0) {
+                            voiceHeardAt = android.os.SystemClock.elapsedRealtime();
+                            sp.edit().putString("voice_engine", engine).apply();
+                        }
+                        voiceAdd(s);
                         voiceNext(run);
                     }
                     @Override public void onError(int error) {
                         if (mine != voiceRec) return;
+                        if (voicePartial.length() > 0) voiceHeardAt = android.os.SystemClock.elapsedRealtime();
                         voiceAdd(voicePartial);
+                        if (voiceStopping) { voiceDeliver(); return; }
+                        long now = android.os.SystemClock.elapsedRealtime();
                         boolean silent = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH
                                 || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
-                        if (voiceStopping || (silent && ++voiceSilence < 20)) { voiceNext(run); return; }
-                        if (!silent && ++voiceEngine < count) { voiceNext(run); return; }
-                        if (silent || voiceText.length() > 0) voiceDeliver();
-                        else {
-                            Tab t = voiceTab;
-                            voiceAbort();
-                            voiceSend(t, "error", "код " + error);
+                        // мгновенное «не расслышал» без единого звука: распознаватель не работает, берём следующий
+                        boolean broken = silent && !voiceSpoke && now - voiceAskedAt < 1500 && ++voiceQuick >= 3;
+                        if (silent && !broken) {
+                            if (now - voiceHeardAt < (voiceText.length() > 0 ? 90000 : 45000)) voiceNext(run); else voiceDeliver();
+                            return;
                         }
+                        if (error == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY && ++voiceBusy <= 5) { voiceNext(run); return; }
+                        voiceErrors.append(' ').append("device".equals(engine) ? "офлайн" : engine.length() == 0 ? "системный" : engine.split("/")[0])
+                                .append(": код ").append(error).append(';');
+                        if (error == 13 && Build.VERSION.SDK_INT >= 33) {      // язык не скачан
+                            mine.triggerModelDownload(ask);
+                            voiceRec = null;                                    // не уничтожаем, чтобы запрос дошёл
+                        }
+                        voiceEngine++;
+                        voiceQuick = 0;
+                        voiceNext(run);
                     }
                     @Override public void onPartialResults(Bundle b) {
                         if (mine == voiceRec && first(b).length() > 0) voicePartial = first(b);
                     }
                     @Override public void onReadyForSpeech(Bundle p) { }
-                    @Override public void onBeginningOfSpeech() { }
+                    @Override public void onBeginningOfSpeech() { voiceSpoke = true; }
                     @Override public void onRmsChanged(float v) { }
                     @Override public void onBufferReceived(byte[] b) { }
                     @Override public void onEndOfSpeech() { }
@@ -7924,16 +7985,21 @@ public class Browser implements IPlugin, ISettingsProvider {
                         return l == null || l.isEmpty() || l.get(0) == null ? "" : l.get(0).trim();
                     }
                 });
-                mine.startListening(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                        .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                        .putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, act.getPackageName()));
+                mine.startListening(ask);
             } catch (Throwable e) {
-                Tab t = voiceTab;
-                voiceAbort();
-                voiceSend(t, "error", String.valueOf(e.getMessage()));
+                voiceErrors.append(' ').append(e.getClass().getSimpleName()).append(';');
+                voiceEngine++;
+                voiceNext(run);
             }
+        }
+
+        private void voiceFail() {
+            if (voiceText.length() > 0) { voiceDeliver(); return; }
+            Tab t = voiceTab;
+            String why = voiceErrors.toString().trim();
+            voiceAbort();
+            toast("Диктовка не работает. " + why);
+            voiceSend(t, "error", why);
         }
 
         private void voiceAdd(String s) {
