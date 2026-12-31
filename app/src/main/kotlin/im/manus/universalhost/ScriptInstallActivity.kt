@@ -9,10 +9,12 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.content.res.ColorStateList
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
@@ -28,6 +30,8 @@ class ScriptInstallActivity : Activity() {
 
     private lateinit var input: EditText
     private lateinit var list: LinearLayout
+    private lateinit var mine: LinearLayout
+    private var catalog: List<Pair<String, String>> = emptyList()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -51,6 +55,11 @@ class ScriptInstallActivity : Activity() {
         })
         box.addView(button("📄 Установить из файла") { pickFile() })
 
+        mine = LinearLayout(this)
+        mine.orientation = LinearLayout.VERTICAL
+        mine.setPadding(0, dp(16), 0, 0)
+        box.addView(mine)
+
         list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
         list.setPadding(0, dp(16), 0, 0)
@@ -60,7 +69,69 @@ class ScriptInstallActivity : Activity() {
         scroll.setBackgroundColor(Color.BLACK)
         scroll.addView(box)
         setContentView(scroll)
+        showInstalled()
         loadCatalog()
+    }
+
+    /** Установленные скрипты: напротив каждого выключатель и удаление (по второму нажатию). */
+    private fun showInstalled() {
+        mine.removeAllViews()
+        val scripts = ScriptUpdater.installed()
+        mine.addView(label(if (scripts.isEmpty()) "Установленных скриптов нет" else "Установленные"))
+        for (s in scripts) mine.addView(scriptRow(s))
+    }
+
+    private fun scriptRow(s: ScriptUpdater.Installed): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, dp(6), 0, dp(6))
+
+        val name = label(s.name)
+        name.alpha = if (s.enabled) 1f else 0.5f
+        row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val sw = Switch(this)
+        sw.isChecked = s.enabled
+        sw.contentDescription = "Включить скрипт " + s.name
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        sw.thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.GRAY))
+        sw.trackTintList = ColorStateList(states, intArrayOf(Color.LTGRAY, Color.DKGRAY))
+        sw.setPadding(dp(8), dp(8), dp(8), dp(8))
+        sw.setOnCheckedChangeListener { _, on -> change { ScriptUpdater.setEnabled(s.file, on) } }
+        row.addView(sw)
+
+        var armed = false
+        lateinit var del: TextView
+        del = button("🗑") {
+            if (armed) {
+                change { ScriptUpdater.delete(s.file) }
+            } else {
+                armed = true
+                del.text = "Удалить?"
+                del.postDelayed({ armed = false; del.text = "🗑" }, 3000)
+            }
+        }
+        del.contentDescription = "Удалить скрипт " + s.name
+        row.addView(del, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+        return row
+    }
+
+    private fun change(action: () -> Unit) {
+        try {
+            action()
+        } catch (t: Throwable) {
+            toast("Не получилось: " + (t.message ?: t.javaClass.simpleName))
+        }
+        refresh()
+    }
+
+    /** Перерисовать оба списка; делается после кадра, чтобы не удалять кнопку из её же обработчика. */
+    private fun refresh() {
+        mine.post {
+            showInstalled()
+            if (catalog.isNotEmpty()) showCatalog(catalog, null)
+        }
     }
 
     private fun label(s: String): TextView {
@@ -114,6 +185,7 @@ class ScriptInstallActivity : Activity() {
     }
 
     private fun showCatalog(items: List<Pair<String, String>>, error: String?) {
+        catalog = items
         list.removeAllViews()
         if (items.isEmpty()) {
             list.addView(label("Список openscript не загрузился" + (error?.let { ": $it" } ?: "")))
@@ -123,13 +195,7 @@ class ScriptInstallActivity : Activity() {
         list.addView(label("openscript"))
         for ((name, url) in items) {
             val mark = if (ScriptUpdater.isInstalled(url)) "✓ " else "⬇ "
-            list.addView(button(mark + name) {
-                install {
-                    val result = ScriptUpdater.installUrl(url)
-                    runOnUiThread { if (!isDestroyed) showCatalog(items, null) }
-                    result
-                }
-            })
+            list.addView(button(mark + name) { install { ScriptUpdater.installUrl(url) } })
         }
     }
 
@@ -142,7 +208,10 @@ class ScriptInstallActivity : Activity() {
             } catch (t: Throwable) {
                 "Не установлено: " + (t.message ?: t.javaClass.simpleName)
             }
-            runOnUiThread { toast(message) }
+            runOnUiThread {
+                toast(message)
+                if (!isDestroyed) refresh()
+            }
         }.start()
     }
 

@@ -48,7 +48,43 @@ object ScriptUpdater {
     private fun fileNameOf(url: String): String =
         java.net.URLDecoder.decode(url.substringBefore('?').substringBefore('#').substringAfterLast('/'), "UTF-8")
 
-    fun isInstalled(url: String): Boolean = File(dir(), fileNameOf(url)).isFile
+    fun isInstalled(url: String): Boolean =
+        File(dir(), fileNameOf(url)).isFile || File(dir(), fileNameOf(url) + OFF).isFile
+
+    /** Выключенный скрипт переименован в *.user.js.off: браузер такие файлы не берёт. */
+    private const val OFF = ".off"
+
+    class Installed(val file: File, val name: String, val enabled: Boolean)
+
+    fun installed(): List<Installed> {
+        val fs = dir().listFiles { f ->
+            val n = f.name.lowercase()
+            f.isFile && (n.endsWith(".user.js") || n.endsWith(".user.js$OFF"))
+        } ?: return emptyList()
+        return fs.map { Installed(it, nameOf(it), !it.name.lowercase().endsWith(OFF)) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    private fun nameOf(f: File): String {
+        val plain = f.name.removeSuffix(OFF)
+        val h = try {
+            parse(plain, f.readText(Charsets.UTF_8))
+        } catch (t: Throwable) {
+            null
+        }
+        return h?.name ?: plain.removeSuffix(".user.js")
+    }
+
+    fun setEnabled(file: File, on: Boolean) {
+        val plain = file.name.removeSuffix(OFF)
+        val target = File(file.parentFile, if (on) plain else plain + OFF)
+        if (target == file) return
+        if (target.exists() || !file.renameTo(target)) throw IOException("не удалось переименовать файл")
+    }
+
+    fun delete(file: File) {
+        if (file.exists() && !file.delete()) throw IOException("не удалось удалить файл")
+    }
 
     /** Блокирующий вызов: скачать и установить новый скрипт. */
     fun installUrl(url: String): String {
@@ -69,12 +105,14 @@ object ScriptUpdater {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("не удалось создать папку $SUBDIR")
         var target = File(folder, "$base.user.js")
         var i = 2
-        while (target.exists() && parse(target.name, target.readText(Charsets.UTF_8))?.name != h.name) {
+        while (listOf(target, File(folder, target.name + OFF)).any { it.exists() && nameOf(it) != h.name }) {
             target = File(folder, "$base-$i.user.js")
             i++
         }
-        val replaced = target.exists()
+        val off = File(folder, target.name + OFF)
+        val replaced = target.exists() || off.exists()
         writeAtomic(target, text)
+        off.delete()        // переустановленный скрипт снова включён
         return (if (replaced) "Переустановлен: " else "Установлен: ") + h.name +
             (if (h.url == null) " (без адреса обновления)" else "")
     }
