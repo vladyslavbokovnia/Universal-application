@@ -834,6 +834,10 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             p.setStrokeWidth(line);
             p.setColor(color);
             c.drawPath(leafPath, p);
+            // кружочек у начала стрелки: видно, где ось, а где остриё
+            float dot = Math.max(5, width * .17f);
+            p.setStyle(Paint.Style.FILL);
+            c.drawCircle(cx + dx * len * .12f, cy + dy * len * .12f, dot, p);
         }
 
         /** Значение стрелки: вдоль лодочки, самым крупным шрифтом, который в неё вписывается; at — доля длины от оси. */
