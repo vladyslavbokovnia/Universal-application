@@ -4317,8 +4317,63 @@ public class Browser implements IPlugin, ISettingsProvider {
             }
             if (low.startsWith("about:") || low.startsWith("data:") || low.startsWith("blob:") || low.startsWith("javascript:")) return false;
             if (low.startsWith("file:") || low.startsWith("content:")) return true;
-            if (mainFrame || gesture) launchExternal(t, url);
+            if (mainFrame || gesture) stayInBrowser(t, url, gesture);
             return true;
+        }
+
+        /**
+         * Ссылки «для приложений» не уводят из браузера: берём веб-адрес той же страницы и открываем здесь.
+         * Исключение: прямая отправка (intent: с SEND, например в NewPipe/SnapTube из скриптов) — это выбор пользователя.
+         */
+        private void stayInBrowser(final Tab t, String url, boolean gesture) {
+            String web = null;
+            try {
+                if (url.startsWith("intent:")) {
+                    Intent i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                    if (Intent.ACTION_SEND.equals(i.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+                        launchExternal(t, url);
+                        return;
+                    }
+                    web = i.getDataString();
+                    if (!isWeb(web)) web = i.getStringExtra("browser_fallback_url");
+                    if (!isWeb(web) && i.getData() != null && "market".equals(i.getData().getScheme())) web = marketToWeb(i.getData());
+                } else if (url.startsWith("market:")) {
+                    web = marketToWeb(Uri.parse(url));
+                } else if (url.startsWith("vnd.youtube:")) {
+                    String id = url.substring("vnd.youtube:".length()).replaceFirst("^/+", "");
+                    int q = id.indexOf('?');
+                    if (q >= 0) id = id.substring(0, q);
+                    if (id.matches("[A-Za-z0-9_-]{11}")) web = "https://www.youtube.com/watch?v=" + id;
+                }
+            } catch (Throwable ignored) { }
+            if (!isWeb(web)) {
+                if (gesture) toast("Ссылка только для приложения — остаёмся в браузере");
+                return;
+            }
+            // страница, которая снова и снова зовёт приложение, не должна зациклить перезагрузку
+            long now = SystemClock.elapsedRealtime();
+            if (web.equals(t.url) || (web.equals(lastAppLink) && now - lastAppLinkAt < 10000)) return;
+            lastAppLink = web;
+            lastAppLinkAt = now;
+            final String target = web;
+            h.post(new Runnable() {
+                @Override public void run() { if (!closed) navigate(t, target); }
+            });
+        }
+
+        private String lastAppLink;
+        private long lastAppLinkAt;
+
+        private boolean isWeb(String u) {
+            return u != null && (u.startsWith("http://") || u.startsWith("https://"));
+        }
+
+        private String marketToWeb(Uri u) {
+            String id = u.getQueryParameter("id");
+            if (id != null) return "https://play.google.com/store/apps/details?id=" + Uri.encode(id);
+            String q = u.getQueryParameter("q");
+            if (q != null) return "https://play.google.com/store/search?c=apps&q=" + Uri.encode(q);
+            return null;
         }
 
         /** intent: (в том числе прямая отправка в NewPipe, SnapTube и т. п.), market:, tel:, mailto: и другие схемы. */
