@@ -1,0 +1,36 @@
+--- a/modules/ClockWallpaperModule.java
++++ b/modules/ClockWallpaperModule.java
+@@ -654,5 +654,6 @@
+         private boolean charging = false;
++        private float bold = 1;   // множитель толщины линий: во время зарядки стрелка заряда жирная
+ 
+         Hands(Context c) {
+             super(c);
+             p.setStrokeCap(Paint.Cap.ROUND);
+@@ -687,5 +688,5 @@
+             p.setColor(Color.argb(210, 45, 14, 2));
+             c.drawPath(leafPath, p);
+-            float line = Math.max(3, getWidth() * .007f);
++            float line = Math.max(3, getWidth() * .007f) * bold;
+             p.setStyle(Paint.Style.STROKE);
+             p.setStrokeWidth(line + 6);
+@@ -710,5 +711,5 @@
+             p.getTextBounds("0", 0, 1, box);
+             float tw = p.measureText(text) / 100f, th = box.height() / 100f;
+-            float margin = Math.max(3, getWidth() * .007f) / 2 + 2;
++            float margin = Math.max(3, getWidth() * .007f) * bold / 2 + 2;
+             float lo = 0, hi = len;
+             for (int n = 0; n < 20; n++) {
+@@ -752,4 +753,6 @@
+             float batteryAngle = 360f - (battery / 100f) * 360f;
++            bold = charging ? 3 : 1;
+             leaf(c, topX, topY, s * .345f, batteryAngle, w * .17f, gold);
++            bold = 1;
+             if (charging) {
+                 // значок — с противоположной от стрелки стороны, чтобы не закрывать цифры
+@@ -773,3 +776,5 @@
+             value(c, wx, wy, s * .2145f, week, w * .12f, .5f, light, String.valueOf(weekValue));
++            bold = charging ? 3 : 1;
+             value(c, topX, topY, s * .345f, batteryAngle, w * .17f, .54f, light, String.valueOf(battery));
++            bold = 1;
+             value(c, bottomX, bottomY, s * .31f, day, w * .12f, .68f, light, String.valueOf(now.get(Calendar.DAY_OF_MONTH)));
