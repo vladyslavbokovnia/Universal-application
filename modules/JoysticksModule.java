@@ -3077,6 +3077,16 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
         Context c = ctx;
         if (c == null) return;
         try {
+            // открытый голосовой чат получает нажатие напрямую: работает с выключенным экраном
+            if (!"bmcycle".equals(extra)) {
+                Object hook = System.getProperties().get("ua.voicechat");
+                if (hook instanceof Handler.Callback && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    android.os.Message m = android.os.Message.obtain();
+                    m.obj = Long.parseLong(id);
+                    m.arg1 = "bmnext".equals(extra) ? 1 : 0;
+                    if (((Handler.Callback) hook).handleMessage(m)) return;
+                }
+            }
             Intent i = new Intent(Intent.ACTION_VIEW)
                     .setClassName(c.getPackageName(), "im.manus.universalhost.BrowserApp")
                     .putExtra("bmnext".equals(extra) ? "bmvoice" : extra, Long.parseLong(id))
