@@ -97,6 +97,33 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
     private SensorManager sm;
     private PowerManager.WakeLock wakeLock;
     private View blocker;
+
+    // ---- прикрытие для голосового чата: экран включён, касания не проходят, потом экран гаснет
+    private Object coverHook;
+    private PowerManager.WakeLock coverLock;
+    private final Runnable coverTimeout = new Runnable() { @Override public void run() { cover(false); } };
+
+    private boolean cover(boolean on) {
+        if (svc == null || handler == null) return false;
+        handler.removeCallbacks(coverTimeout);
+        if (on) {
+            ownWakeUntil = SystemClock.elapsedRealtime() + 4000;
+            if (coverLock == null) {
+                coverLock = ((PowerManager) svc.getSystemService(Context.POWER_SERVICE)).newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "ClockWallpaper:Voice");
+                coverLock.setReferenceCounted(false);
+            }
+            coverLock.acquire(46000);
+            showBlocker();
+            handler.postDelayed(coverTimeout, 45000);       // касания не останутся заблокированными
+            return true;
+        }
+        if (coverLock == null || !coverLock.isHeld()) { hideBlocker(); return true; }
+        coverLock.release();
+        hideBlocker();
+        if (dpm.isAdminActive(admin)) dpm.lockNow();
+        return true;
+    }
     private WakeView wakeView;
     private Bitmap wallpaper;
     private boolean active;
@@ -143,6 +170,10 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         dpm = (DevicePolicyManager) svc.getSystemService(Context.DEVICE_POLICY_SERVICE);
         admin = new ComponentName(svc.getPackageName(), ADMIN_CLASS);
         active = true;
+        coverHook = new Handler.Callback() {
+            @Override public boolean handleMessage(android.os.Message m) { return cover(m.what == 1); }
+        };
+        System.getProperties().put("ua.screencover", coverHook);
         showing = false;
         gzInit = false;
         flipFired = true;
@@ -161,6 +192,9 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
     @Override
     public void stop() {
         active = false;
+        if (coverHook != null) System.getProperties().remove("ua.screencover", coverHook);
+        coverHook = null;
+        if (coverLock != null && coverLock.isHeld()) coverLock.release();
         if (handler != null) handler.removeCallbacksAndMessages(null);
         if (svc != null) {
             if (receiversRegistered) {

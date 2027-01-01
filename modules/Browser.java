@@ -3926,6 +3926,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 }
             };
             keepService(true);
+            voiceHookOn();
             t.wv = w;
             applyRendererPolicy(w);
             w.setTag(t);
@@ -7825,9 +7826,42 @@ public class Browser implements IPlugin, ISettingsProvider {
         private int voiceMissed;
         private boolean voiceMuted;
         private Object voiceHook;               // через него Joysticks нажимает кнопку, не поднимая окно браузера
+        private boolean voiceServiceOn, voiceCovered;
+        private final Runnable voiceUncoverLater = new Runnable() { @Override public void run() { voiceUncover(); } };
+
+        private boolean onScreen() {
+            String u = cur.wv.getUrl();
+            return u != null && u.startsWith("http") && screenOn() && act.hasWindowFocus()
+                    && !((android.app.KeyguardManager) act.getSystemService(Context.KEYGUARD_SERVICE)).isKeyguardLocked();
+        }
+
+        private boolean coverCall(int what) {
+            Object hook = System.getProperties().get("ua.screencover");
+            if (!(hook instanceof Handler.Callback)) return false;
+            android.os.Message m = android.os.Message.obtain();
+            m.what = what;
+            return ((Handler.Callback) hook).handleMessage(m);
+        }
+
+        /** Экран выключен: модуль заставки включает его и блокирует касания, пока запускается диктовка. */
+        private void voiceCover() {
+            if (screenOn()) return;
+            if (!coverCall(1)) { voiceNote("модуль заставки не отвечает"); return; }
+            voiceCovered = true;
+            if (Build.VERSION.SDK_INT >= 27) { act.setShowWhenLocked(true); act.setTurnScreenOn(true); }
+        }
+
+        private void voiceUncover() {
+            h.removeCallbacks(voiceUncoverLater);
+            if (!voiceCovered) return;
+            voiceCovered = false;
+            if (Build.VERSION.SDK_INT >= 27) { act.setShowWhenLocked(false); act.setTurnScreenOn(false); }
+            coverCall(2);                   // гасит экран
+        }
 
         /** Служба хоста с типом «микрофон»: без неё Android не даёт слушать из фона и при выключенном экране. */
         private void voiceService(boolean on) {
+            if (on) voiceServiceOn = true;
             try {
                 Context c = act.getApplicationContext();
                 Intent i = new Intent("im.manus.universalhost.voice." + (on ? "ACTIVE" : "IDLE"))
@@ -7846,8 +7880,15 @@ public class Browser implements IPlugin, ISettingsProvider {
                         return true;
                     }
                     // только для открытого чата; иначе пульт поднимает браузер обычным запуском
-                    if (closed || cur == null || cur.wv == null || cur.voiceStage < 1) return false;
-                    if (cur.voiceStage >= 2 && cur.voiceHost != null && !cur.voiceHost.equals(voiceHostOf(cur))) return false;
+                    if (closed || cur == null || cur.wv == null) return false;
+                    boolean chat = cur.voiceStage == 1
+                            || (cur.voiceStage >= 2 && (cur.voiceHost == null || cur.voiceHost.equals(voiceHostOf(cur))));
+                    if (!chat) {
+                        // не чат, но страница открыта на экране: говорим в неё. Иначе обычный запуск по кругу закладок
+                        if (m.arg1 == 1 || !onScreen()) return false;
+                        voiceHere();
+                        return true;
+                    }
                     voicePress((Long) m.obj, m.arg1 == 1);
                     return true;
                 }
@@ -7859,7 +7900,9 @@ public class Browser implements IPlugin, ISettingsProvider {
             if (voiceHook == null) return;
             System.getProperties().remove("ua.voicechat", voiceHook);
             voiceHook = null;
-            voiceService(false);
+            voiceUncover();
+            if (voiceServiceOn) voiceService(false);
+            voiceServiceOn = false;
         }
 
         private boolean screenOn() {
@@ -7900,6 +7943,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 return;
             }
             voiceHookOn();
+            voiceCover();
             voiceService(true);
             final Tab t = cycleFolder(folderId);
             voiceLast = t;
@@ -7909,6 +7953,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 @Override public void run() {
                     if (!closed && t == voiceLast && t.voiceStage == 1) {
                         t.voiceStage = 0;
+                        voiceUncover();
                         toast("Скрипт voice-chat не запустился на этой странице");
                         voiceLog.setLength(0);
                         voiceBegan = android.os.SystemClock.elapsedRealtime() - 35000;
@@ -7936,6 +7981,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             }
             voiceLast = t;
             voiceHookOn();
+            voiceCover();
             voiceService(true);
             final boolean waiting = t.wv == null || t.loading;
             t.voiceStage = waiting ? 1 : 2;          // 1: скрипт начнёт сам после загрузки
@@ -7946,6 +7992,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 @Override public void run() {
                     if (closed || t != voiceLast || run != voiceRun) return;     // диктовка началась
                     t.voiceStage = 0;
+                    voiceUncover();
                     toast("Скрипт voice-chat не отвечает на этой странице");
                 }
             }, waiting ? 35000 : 5000);
@@ -8112,6 +8159,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                         voiceShow(voicePartial);
                     }
                     @Override public void onReadyForSpeech(Bundle p) { if (mine == voiceRec) { voiceNote("микрофон готов"); voiceSend(voiceTab, "ready", "");
+                        if (voiceCovered) h.postDelayed(voiceUncoverLater, 2000);      // микрофон работает: гасим экран
                         h.postDelayed(new Runnable() { @Override public void run() { if (run == voiceRun && voiceTab != null) voiceSetMute(true); } }, 500);
                     } }
                     @Override public void onBeginningOfSpeech() { voiceSpoke = true; }
@@ -8138,6 +8186,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             Tab t = voiceTab;
             String why = voiceErrors.toString().trim();
             voiceReport("все распознаватели не сработали: " + why);
+            voiceUncover();
             voiceAbort();
             toast("Диктовка не работает. " + why);
             voiceSend(t, "error", why);
