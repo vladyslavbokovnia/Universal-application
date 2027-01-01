@@ -7818,6 +7818,10 @@ public class Browser implements IPlugin, ISettingsProvider {
         private boolean voiceSpoke;
         private final ArrayList<String> voiceEngines = new ArrayList<String>();  // "device", служба или "" (системная)
         private final StringBuilder voiceErrors = new StringBuilder();
+        private final StringBuilder voiceLog = new StringBuilder();     // отладка: при неудаче копируется в буфер обмена
+        private long voiceBegan;
+        private float voiceLoud;
+        private int voiceMissed;
 
         /** next=false: в открытом голосовом чате это очередной шаг разговора; next=true: всегда следующая закладка. */
         private void voicePress(long folderId, boolean next) {
@@ -7878,6 +7882,12 @@ public class Browser implements IPlugin, ISettingsProvider {
             voiceBusy = 0;
             voiceHeardAt = android.os.SystemClock.elapsedRealtime();
             voiceFindEngines();
+            voiceMissed = 0;
+            voiceBegan = android.os.SystemClock.elapsedRealtime();
+            voiceLog.setLength(0);
+            voiceNote("Android " + Build.VERSION.SDK_INT + ", " + Build.MANUFACTURER + " " + Build.MODEL
+                    + ", язык телефона " + Locale.getDefault().toLanguageTag() + ", диктовка " + voiceLang());
+            voiceNote("сайт " + t.voiceHost + ", распознаватели " + voiceEngines);
             voiceListen(voiceRun);
         }
 
@@ -7894,6 +7904,20 @@ public class Browser implements IPlugin, ISettingsProvider {
             voiceEngines.add("");
             String good = sp.getString("voice_engine", null);
             if (good != null && voiceEngines.remove(good)) voiceEngines.add(0, good);
+        }
+
+        private void voiceNote(String line) {
+            if (voiceLog.length() > 12000) return;
+            voiceLog.append((android.os.SystemClock.elapsedRealtime() - voiceBegan) / 100 / 10f).append("с ").append(line).append('\n');
+        }
+
+        private void voiceReport(String why) {
+            voiceNote(why);
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("voice-chat", "Отладка голосового чата\n" + voiceLog));
+                toast("Отладка диктовки скопирована в буфер обмена");
+            } catch (Throwable ignored) { }
         }
 
         private String voiceLang() {
@@ -7923,6 +7947,8 @@ public class Browser implements IPlugin, ISettingsProvider {
             final String engine = voiceEngines.get(voiceEngine);
             voiceSpoke = false;
             voiceAskedAt = android.os.SystemClock.elapsedRealtime();
+            voiceLoud = -100;
+            voiceNote("запуск " + (engine.length() == 0 ? "системный" : engine));
             try {
                 final android.speech.SpeechRecognizer mine = "device".equals(engine)
                         ? android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(act)
@@ -7939,6 +7965,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                         if (mine != voiceRec) return;
                         String s = first(b);
                         if (s.length() == 0) s = voicePartial;
+                        voiceNote("результат, букв " + s.length() + ", громкость до " + voiceLoud);
                         if (s.length() > 0) {
                             voiceHeardAt = android.os.SystemClock.elapsedRealtime();
                             sp.edit().putString("voice_engine", engine).apply();
@@ -7949,6 +7976,8 @@ public class Browser implements IPlugin, ISettingsProvider {
                     }
                     @Override public void onError(int error) {
                         if (mine != voiceRec) return;
+                        voiceNote("ошибка " + error + ", речь " + (voiceSpoke ? "была" : "не замечена") + ", громкость до " + voiceLoud
+                                + ", черновик букв " + voicePartial.length());
                         if (voicePartial.length() > 0) voiceHeardAt = android.os.SystemClock.elapsedRealtime();
                         voiceAdd(voicePartial);
                         if (voiceStopping) { voiceDeliver(); return; }
@@ -7957,6 +7986,8 @@ public class Browser implements IPlugin, ISettingsProvider {
                                 || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
                         // мгновенное «не расслышал» без единого звука: распознаватель не работает, берём следующий
                         boolean broken = silent && !voiceSpoke && now - voiceAskedAt < 1500 && ++voiceQuick >= 3;
+                        // речь слышно, а слов нет: этот распознаватель не понимает, берём следующий
+                        if (silent && voiceSpoke && voiceText.length() == 0 && ++voiceMissed >= 2) broken = true;
                         if (silent && !broken) {
                             if (now - voiceHeardAt < (voiceText.length() > 0 ? 90000 : 45000)) voiceNext(run); else voiceDeliver();
                             return;
@@ -7970,6 +8001,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                         }
                         voiceEngine++;
                         voiceQuick = 0;
+                        voiceMissed = 0;
                         voiceNext(run);
                     }
                     @Override public void onPartialResults(Bundle b) {
@@ -7977,9 +8009,9 @@ public class Browser implements IPlugin, ISettingsProvider {
                         voicePartial = first(b);
                         voiceShow(voicePartial);
                     }
-                    @Override public void onReadyForSpeech(Bundle p) { if (mine == voiceRec) voiceSend(voiceTab, "ready", ""); }
+                    @Override public void onReadyForSpeech(Bundle p) { if (mine == voiceRec) { voiceNote("микрофон готов"); voiceSend(voiceTab, "ready", ""); } }
                     @Override public void onBeginningOfSpeech() { voiceSpoke = true; }
-                    @Override public void onRmsChanged(float v) { }
+                    @Override public void onRmsChanged(float v) { if (v > voiceLoud) voiceLoud = v; }
                     @Override public void onBufferReceived(byte[] b) { }
                     @Override public void onEndOfSpeech() { }
                     @Override public void onEvent(int type, Bundle p) { }
@@ -7991,6 +8023,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                 mine.startListening(ask);
             } catch (Throwable e) {
                 voiceErrors.append(' ').append(e.getClass().getSimpleName()).append(';');
+                voiceNote("не запустился: " + e);
                 voiceEngine++;
                 voiceNext(run);
             }
@@ -8000,6 +8033,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             if (voiceText.length() > 0) { voiceDeliver(); return; }
             Tab t = voiceTab;
             String why = voiceErrors.toString().trim();
+            voiceReport("все распознаватели не сработали: " + why);
             voiceAbort();
             toast("Диктовка не работает. " + why);
             voiceSend(t, "error", why);
@@ -8041,6 +8075,7 @@ public class Browser implements IPlugin, ISettingsProvider {
         private void voiceDeliver() {
             Tab t = voiceTab;
             String s = voiceText.toString();
+            if (s.length() == 0) voiceReport("ничего не распознано" + (voiceStopping ? " (остановлено кнопкой)" : ""));
             voiceAbort();
             voiceSend(t, "text", s);
         }
