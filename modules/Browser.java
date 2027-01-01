@@ -7944,6 +7944,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                             sp.edit().putString("voice_engine", engine).apply();
                         }
                         voiceAdd(s);
+                        voiceShow("");
                         voiceNext(run);
                     }
                     @Override public void onError(int error) {
@@ -7972,9 +7973,11 @@ public class Browser implements IPlugin, ISettingsProvider {
                         voiceNext(run);
                     }
                     @Override public void onPartialResults(Bundle b) {
-                        if (mine == voiceRec && first(b).length() > 0) voicePartial = first(b);
+                        if (mine != voiceRec || first(b).length() == 0) return;
+                        voicePartial = first(b);
+                        voiceShow(voicePartial);
                     }
-                    @Override public void onReadyForSpeech(Bundle p) { }
+                    @Override public void onReadyForSpeech(Bundle p) { if (mine == voiceRec) voiceSend(voiceTab, "ready", ""); }
                     @Override public void onBeginningOfSpeech() { voiceSpoke = true; }
                     @Override public void onRmsChanged(float v) { }
                     @Override public void onBufferReceived(byte[] b) { }
@@ -8000,6 +8003,12 @@ public class Browser implements IPlugin, ISettingsProvider {
             voiceAbort();
             toast("Диктовка не работает. " + why);
             voiceSend(t, "error", why);
+        }
+
+        /** Уже распознанное вместе с черновиком последней фразы — сразу в поле ввода страницы. */
+        private void voiceShow(String partial) {
+            String s = voiceText.length() > 0 && partial.length() > 0 ? voiceText + " " + partial : voiceText + partial;
+            if (s.length() > 0) voiceSend(voiceTab, "partial", s);
         }
 
         private void voiceAdd(String s) {
