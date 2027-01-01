@@ -7881,7 +7881,18 @@ public class Browser implements IPlugin, ISettingsProvider {
         private int voiceMissed;
         private boolean voiceMuted;
         private Object voiceHook;               // через него Joysticks нажимает кнопку, не поднимая окно браузера
-        private boolean voiceServiceOn, voiceCovered;
+        private boolean voiceServiceOn, voiceCovered, voiceBeeped;
+
+        /** Чёткий двойной сигнал «можно диктовать»: один раз за диктовку, когда микрофон уже слушает. */
+        private void voiceBeep() {
+            if (voiceBeeped) return;
+            voiceBeeped = true;
+            try {
+                final android.media.ToneGenerator tone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 100);
+                tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2);
+                new Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() { @Override public void run() { tone.release(); } }, 600);
+            } catch (Throwable e) { voiceNote("сигнал не проигрался: " + e); }
+        }
         private final Runnable voiceUncoverLater = new Runnable() { @Override public void run() { voiceUncover(); } };
 
         private boolean onScreen() {
@@ -8069,6 +8080,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             voiceAbort();
             h.removeCallbacks(voiceUnmute);
             voiceSetMute(false);        // чтобы сигнал начала был слышен
+            voiceBeeped = false;
             voiceTab = t;
             t.voiceStage = 2;
             t.voiceHost = voiceHostOf(t);
@@ -8214,6 +8226,7 @@ public class Browser implements IPlugin, ISettingsProvider {
                         voiceShow(voicePartial);
                     }
                     @Override public void onReadyForSpeech(Bundle p) { if (mine == voiceRec) { voiceNote("микрофон готов"); voiceSend(voiceTab, "ready", "");
+                        voiceBeep();
                         if (voiceCovered) h.postDelayed(voiceUncoverLater, 2000);      // микрофон работает: гасим экран
                         h.postDelayed(new Runnable() { @Override public void run() { if (run == voiceRun && voiceTab != null) voiceSetMute(true); } }, 500);
                     } }
