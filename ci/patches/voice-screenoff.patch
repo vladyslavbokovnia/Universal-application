@@ -1,0 +1,106 @@
+diff --git a/modules/Browser.java b/modules/Browser.java
+index f3c2ba7..2e415c0 100644
+--- a/modules/Browser.java
++++ b/modules/Browser.java
+@@ -1737,6 +1737,7 @@ public class Browser implements IPlugin, ISettingsProvider {
+             closed = true;
+             keepService(false);
+             voiceAbort();
++            voiceHookOff();
+             if (fileCb != null) { fileCb.onReceiveValue(null); fileCb = null; }
+             closeLayer(false);
+             h.removeCallbacksAndMessages(null);
+@@ -7823,6 +7824,42 @@ public class Browser implements IPlugin, ISettingsProvider {
+         private float voiceLoud;
+         private int voiceMissed;
+         private boolean voiceMuted;
++        private Object voiceHook;               // через него Joysticks нажимает кнопку, не поднимая окно браузера
++
++        /** Служба хоста с типом «микрофон»: без неё Android не даёт слушать из фона и при выключенном экране. */
++        private void voiceService(boolean on) {
++            try {
++                Context c = act.getApplicationContext();
++                Intent i = new Intent("im.manus.universalhost.voice." + (on ? "ACTIVE" : "IDLE"))
++                        .setClassName(c.getPackageName(), "im.manus.universalhost.VoiceForegroundService");
++                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
++            } catch (Throwable e) { voiceNote("служба микрофона не запустилась: " + e); }
++        }
++
++        private void voiceHookOn() {
++            if (voiceHook != null) return;
++            voiceHook = new Handler.Callback() {
++                @Override public boolean handleMessage(android.os.Message m) {
++                    // только для открытого чата; иначе пульт поднимает браузер обычным запуском
++                    if (closed || cur == null || cur.wv == null || cur.voiceStage < 1) return false;
++                    if (cur.voiceStage >= 2 && cur.voiceHost != null && !cur.voiceHost.equals(voiceHostOf(cur))) return false;
++                    voicePress((Long) m.obj, m.arg1 == 1);
++                    return true;
++                }
++            };
++            System.getProperties().put("ua.voicechat", voiceHook);
++        }
++
++        private void voiceHookOff() {
++            if (voiceHook == null) return;
++            System.getProperties().remove("ua.voicechat", voiceHook);
++            voiceHook = null;
++            voiceService(false);
++        }
++
++        private boolean screenOn() {
++            return ((android.os.PowerManager) act.getSystemService(Context.POWER_SERVICE)).isInteractive();
++        }
+         private final Runnable voiceUnmute = new Runnable() { @Override public void run() { voiceSetMute(false); } };
+ 
+         /** Распознаватель пищит при каждом перезапуске: после первого сигнала глушим медиазвук до конца диктовки. */
+@@ -7856,6 +7893,8 @@ public class Browser implements IPlugin, ISettingsProvider {
+                 toast("Разрешите микрофон и нажмите кнопку ещё раз");
+                 return;
+             }
++            voiceHookOn();
++            voiceService(true);
+             final Tab t = cycleFolder(folderId);
+             voiceLast = t;
+             if (t == null) return;
+@@ -7865,6 +7904,10 @@ public class Browser implements IPlugin, ISettingsProvider {
+                     if (!closed && t == voiceLast && t.voiceStage == 1) {
+                         t.voiceStage = 0;
+                         toast("Скрипт voice-chat не запустился на этой странице");
++                        voiceLog.setLength(0);
++                        voiceBegan = android.os.SystemClock.elapsedRealtime() - 35000;
++                        voiceReport("диктовка не началась за 35 с, экран " + (screenOn() ? "включён" : "выключен")
++                                + ", сайт " + voiceHostOf(t));
+                     }
+                 }
+             }, 35000);
+@@ -7904,6 +7947,9 @@ public class Browser implements IPlugin, ISettingsProvider {
+             voiceNote("Android " + Build.VERSION.SDK_INT + ", " + Build.MANUFACTURER + " " + Build.MODEL
+                     + ", язык телефона " + Locale.getDefault().toLanguageTag() + ", диктовка " + voiceLang());
+             voiceNote("сайт " + t.voiceHost + ", распознаватели " + voiceEngines);
++            voiceNote("экран " + (screenOn() ? "включён" : "выключен"));
++            voiceHookOn();
++            voiceService(true);
+             voiceListen(voiceRun);
+         }
+ 
+diff --git a/modules/JoysticksModule.java b/modules/JoysticksModule.java
+index 8beaabf..50409fb 100644
+--- a/modules/JoysticksModule.java
++++ b/modules/JoysticksModule.java
+@@ -3077,6 +3077,16 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
+         Context c = ctx;
+         if (c == null) return;
+         try {
++            // открытый голосовой чат получает нажатие напрямую: работает с выключенным экраном
++            if (!"bmcycle".equals(extra)) {
++                Object hook = System.getProperties().get("ua.voicechat");
++                if (hook instanceof Handler.Callback && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
++                    android.os.Message m = android.os.Message.obtain();
++                    m.obj = Long.parseLong(id);
++                    m.arg1 = "bmnext".equals(extra) ? 1 : 0;
++                    if (((Handler.Callback) hook).handleMessage(m)) return;
++                }
++            }
+             Intent i = new Intent(Intent.ACTION_VIEW)
+                     .setClassName(c.getPackageName(), "im.manus.universalhost.BrowserApp")
+                     .putExtra("bmnext".equals(extra) ? "bmvoice" : extra, Long.parseLong(id))
