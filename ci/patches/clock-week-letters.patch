@@ -1,0 +1,7 @@
+--- a/modules/ClockWallpaperModule.java
++++ b/modules/ClockWallpaperModule.java
+@@ -808,3 +808,3 @@
+             value(c, cx, cy, w * .48f, hour, w * .11f, .48f, gold, String.valueOf(hourValue));
+-            value(c, wx, wy, s * .2145f, week, w * .12f, .5f, light, String.valueOf(weekValue));
++            value(c, wx, wy, s * .2145f, week, w * .12f, .5f, light, new String[]{"ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"}[weekValue - 1]);
+             bold = charging ? 3 : 1;
