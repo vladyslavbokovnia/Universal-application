@@ -1,0 +1,67 @@
+--- a/modules/ClockWallpaperModule.java
++++ b/modules/ClockWallpaperModule.java
+@@ -90,6 +90,9 @@
+     private static final float FLIP_ON = -8.6f;
+     private static final float FLIP_OFF = -7.0f;
+     private static final int FLIP_HOLD = 500;
++    // Выключение: середина между «экраном вниз» и «вверх ногами» (45°). Косинус отклонения: вход ≤ 26°, выход > 35°
++    private static final float TILT_ON = 0.90f;
++    private static final float TILT_OFF = 0.82f;
+ 
+     private AccessibilityService svc;
+     private Handler handler;
+@@ -110,9 +113,11 @@
+     private boolean near;
+     private boolean upside;
+     private boolean faceDown;
++    private boolean tilted;
+     private boolean showing;
+     private boolean gzInit;
+     private boolean flipFired = true;
++    private float gy;
+     private float gz;
+     private long lastWake;
+     private long faceDownSince;
+@@ -208,7 +213,7 @@
+         l.add(SettingItem.section("🕰 Заставка"));
+         l.add(SettingItem.toggle("clockEnabled", "⏻ Работать", "Датчики, таймер и будильник", true));
+         l.add(SettingItem.toggle("enabled", "⏰ Пробуждение каждые 5 минут", "Включает экран и показывает заставку", true));
+-        l.add(SettingItem.toggle("flip", "🙃 Показ при перевороте экраном вниз", "Заставка и погасание экрана", true));
++        l.add(SettingItem.toggle("flip", "🙃 Выключение наклоном", "Посередине между «экраном вниз» и «вверх ногами»: заставка и погасание экрана", true));
+         l.add(SettingItem.toggle("vibrateOnWake", "📳 Виброотклик при включении экрана", "Только когда экран включил пользователь", true));
+         l.add(SettingItem.toggle("bootHome", "🏠 На рабочий стол после загрузки", "Работает, когда модуль запустился в первые минуты после загрузки", true));
+         l.add(SettingItem.section("📡 Датчики"));
+@@ -440,8 +445,8 @@
+         PowerManager pm = (PowerManager) svc.getSystemService(Context.POWER_SERVICE);
+         boolean wasInteractive = pm.isInteractive();
+         if (why.equals("timer") && wasInteractive) { note("Пропуск: экран уже включён"); return; }
+-        if (!test && !flip && ((near && on("proximity", true)) || (faceDown && on("faceDown", true)))) {
+-            note(near ? "Пропуск: приближение" : "Пропуск: экран вниз");
++        if (!test && !flip && ((near && on("proximity", true)) || ((faceDown || tilted) && on("faceDown", true)))) {
++            note(near ? "Пропуск: приближение" : "Пропуск: экран вниз или наклон");
+             return;
+         }
+         if (flip) buzz(120);
+@@ -491,7 +496,7 @@
+             }
+             if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+                 float x = e.values[0], y = e.values[1], z = e.values[2];
+-                if (!gzInit) { gz = z; gzInit = true; } else gz = gz * 0.7f + z * 0.3f;
++                if (!gzInit) { gy = y; gz = z; gzInit = true; } else { gy = gy * 0.7f + y * 0.3f; gz = gz * 0.7f + z * 0.3f; }
+                 float mag = (float) Math.sqrt(x * x + y * y + z * z);
+                 boolean steady = mag > 8.3f && mag < 11.3f;
+                 upside = y < -7.5f;
+@@ -500,9 +505,12 @@
+                     lastSavedFaceDown = faceDown;
+                     st.edit().putBoolean("faceDownState", faceDown).apply();
+                 }
++                float norm = (float) Math.sqrt(x * x + gy * gy + gz * gz);
++                float cos = norm > 0 ? (-gy - gz) / (1.41421f * norm) : 0;
++                tilted = cos > (tilted ? TILT_OFF : TILT_ON);
+                 long now = SystemClock.elapsedRealtime();
+                 boolean interactive = ((PowerManager) svc.getSystemService(Context.POWER_SERVICE)).isInteractive();
+-                if (!faceDown) {
++                if (!tilted) {
+                     flipFired = false;
+                     faceDownSince = 0;
+                 } else if (!interactive) {
