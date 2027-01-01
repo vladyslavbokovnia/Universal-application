@@ -378,7 +378,7 @@ public class TrafficModule implements IPlugin, ISettingsProvider {
             NetworkStats.Bucket b = m.querySummaryForDevice(
                     type, subscriber, periodStartMillis(), System.currentTimeMillis());
             long bytes = Math.max(0L, b.getRxBytes()) + Math.max(0L, b.getTxBytes());
-            return String.format(Locale.getDefault(), "%.2f", bytes / 1e9);
+            return String.format(Locale.getDefault(), "%.3f", bytes / 1e9);
         } catch (Throwable t) {
             return "\u2014";
         }
