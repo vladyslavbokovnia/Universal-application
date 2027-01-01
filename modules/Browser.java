@@ -7840,6 +7840,11 @@ public class Browser implements IPlugin, ISettingsProvider {
             if (voiceHook != null) return;
             voiceHook = new Handler.Callback() {
                 @Override public boolean handleMessage(android.os.Message m) {
+                    if ((Long) m.obj < 0) {                 // голос в активной вкладке, любой сайт
+                        if (closed || cur == null || cur.wv == null) return false;
+                        voicePress(-1, false);
+                        return true;
+                    }
                     // только для открытого чата; иначе пульт поднимает браузер обычным запуском
                     if (closed || cur == null || cur.wv == null || cur.voiceStage < 1) return false;
                     if (cur.voiceStage >= 2 && cur.voiceHost != null && !cur.voiceHost.equals(voiceHostOf(cur))) return false;
@@ -7876,6 +7881,7 @@ public class Browser implements IPlugin, ISettingsProvider {
 
         /** next=false: в открытом голосовом чате это очередной шаг разговора; next=true: всегда следующая закладка. */
         private void voicePress(long folderId, boolean next) {
+            if (folderId < 0) { voiceHere(); return; }
             if (!next && cur != null && cur.wv != null) {
                 if (cur.voiceStage >= 2) {
                     if (cur.voiceHost == null || cur.voiceHost.equals(voiceHostOf(cur))) { voiceSend(cur, "press", ""); return; }
@@ -7911,6 +7917,38 @@ public class Browser implements IPlugin, ISettingsProvider {
                     }
                 }
             }, 35000);
+        }
+
+        /** Кнопка «Голос в активной вкладке»: тот же разговор в том, что открыто сейчас. */
+        private void voiceHere() {
+            final Tab t = cur;
+            if (t == null) { toast("Нет открытой вкладки"); return; }
+            if (t.voiceStage >= 2 && (t.voiceHost == null || t.voiceHost.equals(voiceHostOf(t)))) { voiceSend(t, "press", ""); return; }
+            if (act.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                act.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 7301);
+                toast("Разрешите микрофон и нажмите кнопку ещё раз");
+                return;
+            }
+            voiceAbort();
+            if (voiceLast != null && voiceLast != t) {
+                voiceLast.voiceStage = voiceLast.voiceStage >= 2 ? 3 : 0;
+                voiceSend(voiceLast, "abort", "");
+            }
+            voiceLast = t;
+            voiceHookOn();
+            voiceService(true);
+            final boolean waiting = t.wv == null || t.loading;
+            t.voiceStage = waiting ? 1 : 2;          // 1: скрипт начнёт сам после загрузки
+            t.voiceHost = voiceHostOf(t);
+            if (!waiting) voiceSend(t, "press", "");
+            final int run = voiceRun;
+            h.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (closed || t != voiceLast || run != voiceRun) return;     // диктовка началась
+                    t.voiceStage = 0;
+                    toast("Скрипт voice-chat не отвечает на этой странице");
+                }
+            }, waiting ? 35000 : 5000);
         }
 
         private void voiceSend(Tab t, String type, String text) {

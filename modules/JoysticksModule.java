@@ -3027,6 +3027,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             return;
         }
         if (fn.startsWith("bmf:")) { runFolder(fn.substring(4), "bmcycle"); return; }
+        if ("voicetab".equals(fn)) { runFolder("-1", "bmvoice"); return; }
         if (fn.startsWith("bmv:")) { runFolder(fn.substring(4), "bmvoice"); return; }
         if (fn.startsWith("bmn:")) { runFolder(fn.substring(4), "bmnext"); return; }
         if (fn.startsWith("alarm_")) { runAlarm(fn.substring(6)); return; }
@@ -3134,6 +3135,7 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             String t = FOLDER_TITLES.get(fn.substring(4));
             return "📂 Папка: " + (t == null ? "закладок" : t);
         }
+        if ("voicetab".equals(fn)) return "🎙 Голос в активной вкладке";
         if (fn != null && fn.startsWith("bmv:")) {
             String t = FOLDER_TITLES.get(fn.substring(4));
             return "🎙 Голосовой чат: " + (t == null ? "папка закладок" : t);
@@ -3841,6 +3843,9 @@ public class JoysticksModule implements IPlugin, ISettingsProvider, ISettingsVie
             if (cx == null) {
                 row(null, (marked != null && marked.startsWith("app:") ? "✓ " : "") + "📱 Приложение…", new OnClickListener() {
                     @Override public void onClick(View v) { showApps(sig, gi, key); }
+                });
+                row(null, ("voicetab".equals(marked) ? "✓ " : "") + "🎙 Голос в активной вкладке", new OnClickListener() {
+                    @Override public void onClick(View v) { setAct(sig, key, "voicetab"); edit(sig); }
                 });
                 for (final String[] fo : loadFolders()) {
                     final String fid = "bmf:" + fo[0];
