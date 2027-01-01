@@ -933,6 +933,7 @@ class ModuleSettingsActivity : Activity() {
         val row = iconCard(item.title) {
             plain(item.title) + (if (item.summary.isNotEmpty()) ". " + item.summary else "")
         }
+        toggles[row] = { pickImage(item.key) }   // долгое нажатие на строку открывает выбор картинки
         val thumb = ImageView(this)
         thumb.setBackgroundColor(Color.rgb(40, 40, 40))
         path?.let { ModuleStorage.loadBitmap(it, 96) }?.let { thumb.setImageBitmap(it) }
