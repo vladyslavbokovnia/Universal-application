@@ -120,6 +120,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
     private long blockedUntil;
     private boolean lastSavedNear;
     private boolean lastSavedFaceDown;
+    private long nearSince;
 
     // ---------------------------------------------------------------- IPlugin
 
@@ -230,7 +231,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.section("📡 Датчики"));
         l.add(SettingItem.toggle("proximity", "🤚 Не будить при закрытом датчике приближения", "В кармане или под чехлом", true));
         l.add(SettingItem.toggle("faceDown", "⬇ Не будить, когда экран смотрит вниз", "Таймерные пробуждения пропускаются", true));
-        l.add(SettingItem.toggle("plugProximity", "🔌 Гасить экран, включившийся от зарядки", "Подключение и отключение питания", true));
+        l.add(SettingItem.toggle("plugProximity", "🔌 Обновлять и гасить экран при зарядке", "Подключение и отключение питания", true));
         l.add(SettingItem.section("🖼 Фон"));
         l.add(SettingItem.image("wallpaper_image", "🖼 Картинка циферблата", "clock_wallpaper.png из репозитория clock; стрелки рассчитаны на неё"));
         l.add(SettingItem.toggle("wallpaperUpsideDown", "🔄 Перевёрнутая картинка", "Поворачивает картинку и стрелки на 180°", false));
@@ -334,7 +335,8 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
     private void registerSensors() {
         sm = (SensorManager) svc.getSystemService(Context.SENSOR_SERVICE);
         Sensor accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-        Sensor prox = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+        Sensor prox = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY, true);   // будящий вариант: работает и во сне
+        if (prox == null) prox = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY);
         st.edit().putBoolean("accelerometerAvailable", accel != null).putBoolean("proximityAvailable", prox != null).apply();
         if (accel != null) sm.registerListener(sensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL);
         if (prox != null) sm.registerListener(sensorListener, prox, SensorManager.SENSOR_DELAY_NORMAL);
@@ -476,13 +478,12 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
                 }, 250L);
             } else if (Intent.ACTION_POWER_CONNECTED.equals(a) || Intent.ACTION_POWER_DISCONNECTED.equals(a)) {
                 lastPlug = now;
+                holdCpu();
+                handler.removeCallbacks(plugTask);
+                handler.postDelayed(plugTask, 800L);
             } else {
                 return;
             }
-            maybeBlockPlugWake();
-            handler.postDelayed(new Runnable() {
-                @Override public void run() { maybeBlockPlugWake(); }
-            }, 700L);
         }
     };
 
@@ -511,19 +512,38 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         buzz(120);
     }
 
-    /** Если экран включился из-за подключения/отключения зарядки — сразу гасим его. */
-    private void maybeBlockPlugWake() {
+    private final Runnable plugTask = new Runnable() {
+        @Override public void run() { refreshAfterPlug(); }
+    };
+
+    /** Датчик приближения открылся (телефон достали из сумки): обновить заставку. */
+    private final Runnable uncoverTask = new Runnable() {
+        @Override public void run() {
+            if (!active || svc == null || near) return;
+            if (((PowerManager) svc.getSystemService(Context.POWER_SERVICE)).isInteractive()) return;
+            wake("uncover");
+        }
+    };
+
+    /** Не даёт процессору уснуть, пока ждём отложенную проверку. */
+    private void holdCpu() {
+        try {
+            ((PowerManager) svc.getSystemService(Context.POWER_SERVICE))
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClockWallpaper:Delay").acquire(3000);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Зарядку подключили или отключили: обновить заставку и обязательно погасить экран (если им не пользуются). */
+    private void refreshAfterPlug() {
         if (!active || svc == null) return;
         long now = SystemClock.elapsedRealtime();
-        if (lastPlug == 0 || lastScreenOn == 0) return;
-        if (Math.abs(lastPlug - lastScreenOn) > 3000 || now - Math.max(lastPlug, lastScreenOn) > 3000) return;
-        if (!on("plugProximity", true) || now < ownWakeUntil) return;
-        if (!((PowerManager) svc.getSystemService(Context.POWER_SERVICE)).isInteractive()) return;
-        lastPlug = 0;
-        lastScreenOn = 0;
+        if (now - lastPlug > 5000 || !on("plugProximity", true) || !dpm.isAdminActive(admin)) return;
+        boolean interactive = ((PowerManager) svc.getSystemService(Context.POWER_SERVICE)).isInteractive();
+        boolean byPlug = lastScreenOn != 0 && Math.abs(lastPlug - lastScreenOn) <= 3000;
+        if (interactive && !byPlug) return;          // телефоном пользуются — не мешаем
         blockedUntil = now + 3000;
-        note("Пропуск: экран включился от зарядки");
-        if (dpm.isAdminActive(admin)) dpm.lockNow();
+        wake("plug");
+        if (!showing && interactive) dpm.lockNow(); // заставку показывать нельзя — просто гасим
     }
 
     private void wake(String why) {
@@ -580,7 +600,17 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         @Override public void onSensorChanged(SensorEvent e) {
             if (!active || sp == null || !on("clockEnabled", true)) return;
             if (e.sensor.getType() == Sensor.TYPE_PROXIMITY) {
+                boolean wasNear = near;
                 near = e.values[0] < e.sensor.getMaximumRange();
+                long t = SystemClock.elapsedRealtime();
+                if (near) {
+                    if (!wasNear) nearSince = t;
+                    handler.removeCallbacks(uncoverTask);
+                } else if (wasNear && t - nearSince >= 3000) {   // короткие взмахи рукой не считаются
+                    holdCpu();
+                    handler.removeCallbacks(uncoverTask);
+                    handler.postDelayed(uncoverTask, 700L);      // даём акселерометру обновиться
+                }
                 if (near != lastSavedNear) {
                     lastSavedNear = near;
                     st.edit().putBoolean("near", near).apply();
@@ -695,7 +725,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             super(a);
             act = a;
             screenWasOn = intent.getBooleanExtra("screenWasOn", false);
-            forceLock = "flip".equals(intent.getStringExtra("reason"));
+            forceLock = "flip".equals(intent.getStringExtra("reason")) || "plug".equals(intent.getStringExtra("reason"));
             boolean upsideDown = on("wallpaperUpsideDown", false) && !on("normalOrientation", false);
 
             ImageView image = new ImageView(a);
@@ -916,7 +946,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             // цифры — после всех лодочек, чтобы одна стрелка не закрывала значение другой
             value(c, cx, cy, w * .65f, minute, w * .095f, .64f, light, (minuteValue < 10 ? "0" : "") + minuteValue);
             value(c, cx, cy, w * .48f, hour, w * .11f, .48f, gold, String.valueOf(hourValue));
-            value(c, wx, wy, s * .2145f, week, w * .12f, .5f, light, String.valueOf(weekValue));
+            value(c, wx, wy, s * .2145f, week, w * .12f, .5f, light, new String[]{"ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"}[weekValue - 1]);
             bold = charging ? 3 : 1;
             value(c, topX, topY, s * .345f, batteryAngle, w * .17f, .54f, light, String.valueOf(battery));
             bold = 1;
