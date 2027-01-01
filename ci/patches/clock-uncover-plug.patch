@@ -33,11 +33,20 @@
          }
      };
  
-@@ -465,13 +466,34 @@
+@@ -465,16 +466,35 @@
 -    /** Если экран включился из-за подключения/отключения зарядки — сразу гасим его. */
 -    private void maybeBlockPlugWake() {
 +    private final Runnable plugTask = new Runnable() {
 +        @Override public void run() { refreshAfterPlug(); }
++    };
++
++    /** Датчик приближения открылся (телефон достали из сумки): обновить заставку. */
++    private final Runnable uncoverTask = new Runnable() {
++        @Override public void run() {
++            if (!active || svc == null || near) return;
++            if (((PowerManager) svc.getSystemService(Context.POWER_SERVICE)).isInteractive()) return;
++            wake("uncover");
++        }
 +    };
 +
 +    /** Не даёт процессору уснуть, пока ждём отложенную проверку. */
@@ -67,18 +76,10 @@
 -        if (dpm.isAdminActive(admin)) dpm.lockNow();
 +        wake("plug");
 +        if (!showing && interactive) dpm.lockNow(); // заставку показывать нельзя — просто гасим
-+    }
-+
-+    /** Датчик приближения открылся (телефон достали из сумки): обновить заставку. */
-+    private final Runnable uncoverTask = new Runnable() {
-+        @Override public void run() {
-+            if (!active || svc == null || near) return;
-+            if (((PowerManager) svc.getSystemService(Context.POWER_SERVICE)).isInteractive()) return;
-+            wake("uncover");
-+        }
-+    };
-+
-@@ -600,3 +622,13 @@
+     }
+ 
+     private void wake(String why) {
+@@ -600,3 +620,13 @@
              if (e.sensor.getType() == Sensor.TYPE_PROXIMITY) {
 +                boolean wasNear = near;
                  near = e.values[0] < e.sensor.getMaximumRange();
@@ -92,7 +93,7 @@
 +                    handler.postDelayed(uncoverTask, 700L);      // даём акселерометру обновиться
 +                }
                  if (near != lastSavedNear) {
-@@ -700,3 +732,3 @@
+@@ -700,3 +730,3 @@
              screenWasOn = intent.getBooleanExtra("screenWasOn", false);
 -            forceLock = "flip".equals(intent.getStringExtra("reason"));
 +            forceLock = "flip".equals(intent.getStringExtra("reason")) || "plug".equals(intent.getStringExtra("reason"));
