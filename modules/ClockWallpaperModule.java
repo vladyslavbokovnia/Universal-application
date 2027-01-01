@@ -266,6 +266,8 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.toggle("proximity", "🤚 Не будить при закрытом датчике приближения", "В кармане или под чехлом", true));
         l.add(SettingItem.toggle("faceDown", "⬇ Не будить, когда экран смотрит вниз", "Таймерные пробуждения пропускаются", true));
         l.add(SettingItem.toggle("plugProximity", "🔌 Обновлять и гасить экран при зарядке", "Подключение и отключение питания", true));
+        l.add(SettingItem.toggle("chargeIcon", "⚡ Значок молнии при зарядке", "Жирная стрелка заряда остаётся и без значка", true));
+        l.add(SettingItem.toggle("weekEnglish", "🔤 Дни недели по-английски", "Выключено: по-русски", true));
         l.add(SettingItem.section("🖼 Фон"));
         l.add(SettingItem.image("wallpaper_image", "🖼 Картинка циферблата", "clock_wallpaper.png из репозитория clock; стрелки рассчитаны на неё"));
         l.add(SettingItem.toggle("wallpaperUpsideDown", "🔄 Перевёрнутая картинка", "Поворачивает картинку и стрелки на 180°", false));
@@ -597,6 +599,8 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         }
         if (flip) buzz(120);
         showing = true;
+        st.edit().putInt("imageIndex", st.getInt("imageIndex", 0) + 1).apply();   // следующая картинка из папки
+        wallpaper = null;
         lastWake = now;
         ownWakeUntil = now + 4000;
         st.edit().putLong("lastWake", System.currentTimeMillis()).putString("lastReason", why).apply();
@@ -720,8 +724,52 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
 
     // ---------------------------------------------------------------- картинка циферблата
 
+    /** Очередная картинка из выбранной папки (по кругу, по имени файла); null, если папки нет или она пуста. */
+    private Bitmap loadFromFolder(Context c) {
+        String saved = sp.getString("wallpaper_image_folder", null);
+        if (saved == null) return null;
+        try {
+            Uri tree = Uri.parse(saved);
+            android.database.Cursor cur = c.getContentResolver().query(
+                    android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,
+                            android.provider.DocumentsContract.getTreeDocumentId(tree)),
+                    new String[]{"document_id", "mime_type", "_display_name"}, null, null, null);
+            if (cur == null) return null;
+            java.util.TreeMap<String, String> files = new java.util.TreeMap<String, String>();
+            try {
+                while (cur.moveToNext()) {
+                    String mime = cur.getString(1);
+                    if (mime != null && mime.startsWith("image/")) files.put(cur.getString(2) + "\n" + cur.getString(0), cur.getString(0));
+                }
+            } finally {
+                cur.close();
+            }
+            if (files.isEmpty()) return null;
+            List<String> ids = new ArrayList<String>(files.values());
+            Uri image = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,
+                    ids.get((st.getInt("imageIndex", 0) & 0x7fffffff) % ids.size()));
+            android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+            int target = Math.max(dm.widthPixels, dm.heightPixels);
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            java.io.InputStream in = c.getContentResolver().openInputStream(image);
+            try { BitmapFactory.decodeStream(in, null, o); } finally { in.close(); }
+            int sample = 1;
+            while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= target) sample *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            in = c.getContentResolver().openInputStream(image);
+            try { return BitmapFactory.decodeStream(in, null, o2); } finally { in.close(); }
+        } catch (Throwable t) {
+            note("Папка с картинками недоступна: " + t);
+            return null;
+        }
+    }
+
     /** Картинка из настроек, уменьшенная до размера экрана (чтобы не упереться в память). */
     private Bitmap loadWallpaper(Context c) {
+        if (wallpaper != null) return wallpaper;
+        wallpaper = loadFromFolder(c);
         if (wallpaper != null) return wallpaper;
         String path = sp.getString("wallpaper_image", null);
         if (path == null) return null;
@@ -749,6 +797,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         private final boolean screenWasOn;
         private final boolean forceLock;
         private final Hands hands;
+        private final ImageView image;
         private final Handler h = new Handler(Looper.getMainLooper());
         private boolean lockedByUs;
         private Runnable lockTask;
@@ -762,7 +811,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             forceLock = "flip".equals(intent.getStringExtra("reason")) || "plug".equals(intent.getStringExtra("reason"));
             boolean upsideDown = on("wallpaperUpsideDown", false) && !on("normalOrientation", false);
 
-            ImageView image = new ImageView(a);
+            image = new ImageView(a);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setBackgroundColor(Color.BLACK);
             Bitmap bmp = loadWallpaper(a);
@@ -771,8 +820,14 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             addView(image, new FrameLayout.LayoutParams(-1, -1));
 
             hands = new Hands(a);
+            applyOptions();
             if (upsideDown) hands.setRotation(180);
             addView(hands, new FrameLayout.LayoutParams(-1, -1));
+        }
+
+        private void applyOptions() {
+            hands.showBolt = on("chargeIcon", true);
+            hands.english = on("weekEnglish", true);
         }
 
         @Override protected void onAttachedToWindow() {
@@ -825,6 +880,9 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         }
 
         void onNewIntent() {
+            Bitmap next = loadWallpaper(act);
+            if (next != null) image.setImageBitmap(next);
+            applyOptions();
             hands.invalidate();
             showBlocker();
             scheduleLock();
@@ -862,6 +920,8 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         private final android.graphics.Path leafPath = new android.graphics.Path();
         private int battery = 100;
         private boolean charging = false;
+        private boolean showBolt = true;
+        private boolean english = true;
         private float bold = 1;   // множитель толщины линий: во время зарядки стрелка заряда жирная
 
         Hands(Context c) {
@@ -889,7 +949,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             leafPath.quadTo(mx - nx, my - ny, cx, cy);
             leafPath.close();
             p.setStyle(Paint.Style.FILL);
-            p.setColor(Color.argb(210, 45, 14, 2));
+            p.setColor(Color.argb(85, 45, 14, 2));   // середина полупрозрачная: картинка видна сквозь стрелку
             c.drawPath(leafPath, p);
             float line = Math.max(3, getWidth() * .007f) * bold;
             p.setStyle(Paint.Style.STROKE);
@@ -960,7 +1020,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             bold = charging ? 3 : 1;
             leaf(c, topX, topY, s * .345f, batteryAngle, w * .17f, gold);
             bold = 1;
-            if (charging) {
+            if (charging && showBolt) {
                 // значок — с противоположной от стрелки стороны, чтобы не закрывать цифры
                 double back = Math.toRadians(batteryAngle + 90);
                 p.setStyle(Paint.Style.FILL);
@@ -980,7 +1040,9 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             // цифры — после всех лодочек, чтобы одна стрелка не закрывала значение другой
             value(c, cx, cy, w * .65f, minute, w * .095f, .64f, light, (minuteValue < 10 ? "0" : "") + minuteValue);
             value(c, cx, cy, w * .48f, hour, w * .11f, .48f, gold, String.valueOf(hourValue));
-            value(c, wx, wy, s * .2145f, week, w * .12f, .5f, light, new String[]{"ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"}[weekValue - 1]);
+            String[] days = english ? new String[]{"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
+                    : new String[]{"ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"};
+            value(c, wx, wy, s * .2145f, week, w * .12f, .5f, light, days[weekValue - 1]);
             bold = charging ? 3 : 1;
             value(c, topX, topY, s * .345f, batteryAngle, w * .17f, .54f, light, String.valueOf(battery));
             bold = 1;

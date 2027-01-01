@@ -44,6 +44,7 @@ class ModuleSettingsActivity : Activity() {
         const val EXTRA_TARGET = "target"       // имя модуля либо ModuleStorage.folderTarget(...)
         const val EXTRA_FOLDER = "folder"       // id папки, если открыты настройки папки
         private const val REQ_IMAGE = 1
+        private const val REQ_TREE = 2
         private const val ORDER_KEY = "_host_order"   // порядок настроек: id через перевод строки
         private const val TAG_LOGO = "logo"
         private const val OFF_ALPHA = 0.5f      // выключенное: заметно на чёрном экране, но тусклее включённого
@@ -939,9 +940,22 @@ class ModuleSettingsActivity : Activity() {
         path?.let { ModuleStorage.loadBitmap(it, 96) }?.let { thumb.setImageBitmap(it) }
         thumb.setOnClickListener { pickImage(item.key) }
         row.addView(thumb, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(12) })
-        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        if (path != null) {
+        // крупные видимые кнопки: выбрать одну картинку или (для циферблата) папку с картинками
+        val folderKey = item.key + "_folder"
+        val hasFolder = ModuleStorage.prefs(this, target).getString(folderKey, null) != null
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val big = { label: String, act: () -> Unit ->
+            val b = button(label, act)
+            b.textSize = 18f
+            col.addView(b, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(4); bottomMargin = dp(4) })
+        }
+        big("🖼 Картинка") { pickImage(item.key) }
+        if (item.key == "wallpaper_image") big(if (hasFolder) "📁 Папка ✓" else "📁 Папка") { pickFolder(item.key) }
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12); rightMargin = dp(8) })
+        if (path != null || hasFolder) {
             row.addView(button("↺") {
+                ModuleStorage.prefs(this, target).edit().remove(folderKey).apply()
                 ModuleStorage.clearImage(this, target, item.key)
                 notifyModule(item.key)
                 build()
@@ -1134,15 +1148,40 @@ class ModuleSettingsActivity : Activity() {
         }
     }
 
+    private fun pickFolder(key: String) {
+        pendingKey = key
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE)
+        } catch (e: Exception) {
+            im.manus.universalhost.HostToast.show(this, "Не найдено приложение для выбора папки", Toast.LENGTH_LONG)
+        }
+    }
+
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_TREE) {
+            val tree = data?.data
+            val treeKey = pendingKey
+            if (resultCode != RESULT_OK || tree == null || treeKey == null) return
+            try {
+                contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                ModuleStorage.prefs(this, target).edit().putString(treeKey + "_folder", tree.toString()).apply()
+                notifyModule(treeKey)
+            } catch (e: Exception) {
+                im.manus.universalhost.HostToast.show(this, "Не удалось открыть папку", Toast.LENGTH_LONG)
+            }
+            build()
+            return
+        }
         if (requestCode != REQ_IMAGE || resultCode != RESULT_OK) return
         val uri = data?.data
         val key = pendingKey
         if (uri == null || key == null) return
         if (ModuleStorage.saveImage(this, target, key, uri)) {
             if (key == ModuleStorage.KEY_ICON) ModuleShortcuts.refresh(this, target)   // ярлык на рабочем столе тоже
+            ModuleStorage.prefs(this, target).edit().remove(key + "_folder").apply()   // выбрана одна картинка — папка не нужна
             notifyModule(key)
         } else {
             im.manus.universalhost.HostToast.show(this, "Не удалось прочитать картинку", Toast.LENGTH_LONG)
