@@ -1,0 +1,3 @@
+Checking ci/patches/clock-uncover-plug.patch
+error: patch failed: modules/ClockWallpaperModule.java:465
+error: modules/ClockWallpaperModule.java: patch does not apply
