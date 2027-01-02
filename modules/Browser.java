@@ -1571,8 +1571,8 @@ public class Browser implements IPlugin, ISettingsProvider {
                 return;
             }
             long cycleId = in.getLongExtra("bmcycle", 0);
-            if (cycleId != 0) {         // ярлык папки закладок: следующая закладка по кругу
-                if (!replay) cycleFolder(cycleId);
+            if (cycleId != 0) {         // ярлык папки закладок (и созданные раньше): голосовой чат по папке
+                if (!replay) voicePress(cycleId, false);
                 if (started) flushPanel();
                 return;
             }
@@ -2802,15 +2802,14 @@ public class Browser implements IPlugin, ISettingsProvider {
                 drag.addTarget(up, null);
                 cells.add(up);
 
-                TextView loop = glyph("🔁", C_TEXT);      // то же действие, что у кнопки пульта и ярлыка папки
-                loop.setBackground(round(C_SURFACE2, 28, C_TEXT, 2));
+                TextView loop = glyph("🎙", C_TEXT);      // то же действие, что у кнопки пульта и ярлыка папки
                 loop.setClickable(true);
                 loop.setFocusable(true);
-                loop.setContentDescription("Запуск по кругу: открыть следующую закладку этой папки");
+                loop.setContentDescription("Голосовой чат по этой папке");
                 final long folderId = bmOpenFolder;
                 loop.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        if (forNew && cur != null) cycleFolderHere(folderId); else cycleFolder(folderId);
+                        voicePress(folderId, false);     // как команда пульта «Папка (голосовой чат)»
                     }
                 });
                 cells.add(loop);
@@ -7795,7 +7794,7 @@ public class Browser implements IPlugin, ISettingsProvider {
             add(icons, labels, actions, "🗂", "Группа открытия…", new Runnable() { @Override public void run() {
                 chooseFolderGroup(f);
             } });
-            add(icons, labels, actions, "📌", "Ярлык на рабочий стол: следующая закладка по кругу", new Runnable() { @Override public void run() {
+            add(icons, labels, actions, "📌", "Ярлык на рабочий стол: голосовой чат по папке", new Runnable() { @Override public void run() {
                 pinFolderShortcut(f);
             } });
             add(icons, labels, actions, "⤢", "Расформировать папку", new Runnable() { @Override public void run() {
