@@ -1582,7 +1582,8 @@ public class Browser implements IPlugin, ISettingsProvider {
                 if (Intent.ACTION_VIEW.equals(action) && in.getData() != null) {
                     String d = in.getData().toString();
                     String low = d.toLowerCase(Locale.ROOT);
-                    if (low.startsWith("http://") || low.startsWith("https://")) url = d;      // из «Открыть с помощью»: только веб-ссылки
+                    if (low.startsWith("http://") || low.startsWith("https://")) url = d;      // из «Открыть с помощью»: веб-ссылки
+                    else if (low.startsWith("content:") || low.startsWith("file:")) url = importLocalPage(in.getData());   // и локальные HTML
                 } else if (Intent.ACTION_SEND.equals(action)) {
                     String text = in.getStringExtra(Intent.EXTRA_TEXT);                          // из «Поделиться»: ссылка или текст для поиска
                     if (text != null) {
@@ -3787,6 +3788,48 @@ public class Browser implements IPlugin, ISettingsProvider {
             return u.length() == 0 ? DEF_HOME : u;
         }
 
+        // Локальная страница: копия в памяти приложения, отдаётся под служебным адресом (доступ WebView к файлам не нужен)
+        private static final String LOCAL_PAGE = "https://localpage.invalid/";
+
+        private java.io.File localPageDir() {
+            return new java.io.File(getContext().getFilesDir(), "localpages");
+        }
+
+        private String importLocalPage(Uri u) {
+            String name = Integer.toHexString(u.toString().hashCode()) + ".html";
+            java.io.File dir = localPageDir(), out = new java.io.File(dir, name);
+            try {
+                if ("file".equals(u.getScheme()) && new java.io.File(u.getPath()).getCanonicalPath()
+                        .startsWith(getContext().getFilesDir().getParentFile().getCanonicalPath())) return null;
+                dir.mkdirs();
+                try (java.io.InputStream is = getContext().getContentResolver().openInputStream(u)) {
+                    java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[16384];
+                    for (int n; (n = is.read(b)) > 0; ) {
+                        buf.write(b, 0, n);
+                        if (buf.size() > 20_000_000) { toast("Файл слишком большой"); return null; }
+                    }
+                    try (java.io.OutputStream os = new java.io.FileOutputStream(out)) { buf.writeTo(os); }
+                }
+            } catch (Throwable t) {
+                if (!out.isFile()) { toast("Не удалось открыть файл"); return null; }
+            }
+            return LOCAL_PAGE + name;
+        }
+
+        private android.webkit.WebResourceResponse localPage(Uri u) {
+            if (u == null || !u.toString().startsWith(LOCAL_PAGE)) return null;
+            try {
+                String name = u.getLastPathSegment();
+                if (name == null || !name.matches("[0-9a-f]+\\.html")) return null;
+                // кодировку не задаём: WebView берёт её из самой страницы
+                return new android.webkit.WebResourceResponse("text/html", null,
+                        new java.io.FileInputStream(new java.io.File(localPageDir(), name)));
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
         /** Адресная строка: адрес как есть; текст без точки и пробелов или с пробелами идёт в поиск. */
         private String normalize(String input) {
             String s = input.trim();
@@ -4103,6 +4146,10 @@ public class Browser implements IPlugin, ISettingsProvider {
                     }, 900);
                 }
                 saveTabs();
+            }
+
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return localPage(r.getUrl());
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {

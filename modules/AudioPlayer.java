@@ -2099,7 +2099,7 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
     /** Открывает ссылку в браузере этого приложения (мини-приложение «Браузер»). */
     void openInBrowser(Context c, String url) {
         SharedPreferences lp = prefs();
-        openInBrowser(c, url, lp != null && lp.getBoolean("link_last_profile", false) ? -2 : -1);
+        openInBrowser(c, url, lp != null && lp.getBoolean("link_last_profile", false) ? -2 : -3);
     }
 
     /** profile: -1 профиль активной вкладки, -2 профиль, выбранный в браузере последним, -3 браузер сам спросит профиль. */
