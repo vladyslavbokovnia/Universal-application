@@ -1,0 +1,10 @@
+diff --git a/modules/AudioPlayer.java b/modules/AudioPlayer.java
+--- a/modules/AudioPlayer.java
++++ b/modules/AudioPlayer.java
+@@ -2100,5 +2100,5 @@ public class AudioPlayer implements IPlugin, ISettingsProvider, IMainViewProvide
+     void openInBrowser(Context c, String url) {
+         SharedPreferences lp = prefs();
+-        openInBrowser(c, url, lp != null && lp.getBoolean("link_last_profile", false) ? -2 : -3);
++        openInBrowser(c, url, lp != null && lp.getBoolean("link_last_profile", false) ? -2 : -1);
+     }
+ 
