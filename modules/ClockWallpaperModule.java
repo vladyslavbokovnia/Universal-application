@@ -869,6 +869,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             addView(image, new FrameLayout.LayoutParams(-1, -1));
 
             hands = new Hands(a);
+            hands.setBackdrop(bmp);
             applyOptions();
             if (upsideDown) hands.setRotation(180);
             addView(hands, new FrameLayout.LayoutParams(-1, -1));
@@ -941,7 +942,10 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
                 forceLock = "flip".equals(intent.getStringExtra("reason")) || "plug".equals(intent.getStringExtra("reason"));
             }
             Bitmap next = loadWallpaper(act);
-            if (next != null) image.setImageBitmap(next);
+            if (next != null) {
+                image.setImageBitmap(next);
+                hands.setBackdrop(next);
+            }
             applyOptions();
             hands.invalidate();
             showBlocker();
@@ -983,11 +987,64 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         private boolean showBolt = true;
         private boolean english = true;
         private float bold = 1;   // множитель толщины линий: во время зарядки стрелка заряда жирная
+        // стеклянная окантовка: картинка циферблата, преломлённая в ободке каждой стрелки
+        private static final float LENS_ACROSS = .55f;  // меньше 1 — ободок «затягивает» картинку снаружи стрелки
+        private static final float LENS_ALONG = 1.12f;
+        private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final android.graphics.Matrix lens = new android.graphics.Matrix();
+        private final android.graphics.Path rimPath = new android.graphics.Path();
+        private Bitmap back;
+        private android.graphics.BitmapShader backShader;
 
         Hands(Context c) {
             super(c);
             p.setStrokeCap(Paint.Cap.ROUND);
             setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            glass.setStyle(Paint.Style.STROKE);
+            glass.setStrokeCap(Paint.Cap.ROUND);
+            glass.setStrokeJoin(Paint.Join.ROUND);
+            // чуть ярче и контрастнее фона, чтобы стекло читалось на e-ink
+            glass.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[]{
+                    1.25f, 0, 0, 0, 12,
+                    0, 1.25f, 0, 0, 12,
+                    0, 0, 1.25f, 0, 12,
+                    0, 0, 0, 1, 0}));
+        }
+
+        /** Та же картинка, что под стрелками: из неё рисуется преломление. */
+        void setBackdrop(Bitmap b) {
+            back = b;
+            backShader = b == null ? null : new android.graphics.BitmapShader(b,
+                    android.graphics.Shader.TileMode.MIRROR, android.graphics.Shader.TileMode.MIRROR);
+            invalidate();
+        }
+
+        /** Окантовка-линза вдоль стрелки: (mx, my) — середина стрелки, deg — направление оси, line — толщина золотой линии. */
+        private void glassRim(Canvas c, float mx, float my, float deg, float line) {
+            // как ImageView.CENTER_CROP, затем цилиндрическая линза вдоль оси стрелки
+            float vw = getWidth(), vh = getHeight(), bw = back.getWidth(), bh = back.getHeight();
+            float k = Math.max(vw / bw, vh / bh);
+            lens.setScale(k, k);
+            lens.postTranslate((vw - bw * k) / 2, (vh - bh * k) / 2);
+            lens.postRotate(-deg, mx, my);
+            lens.postScale(LENS_ALONG, LENS_ACROSS, mx, my);
+            lens.postRotate(deg, mx, my);
+            backShader.setLocalMatrix(lens);
+            glass.setShader(backShader);
+            glass.setStrokeWidth(line + 2 * Math.max(5, vw * .009f));
+            c.drawPath(leafPath, glass);
+            // грани стекла: тёмная тень и светлый блик, смещённый вверх-влево
+            rimPath.reset();
+            glass.getFillPath(leafPath, rimPath);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2);
+            p.setColor(Color.argb(130, 0, 0, 0));
+            c.drawPath(rimPath, p);
+            c.save();
+            c.translate(-1.5f, -1.5f);
+            p.setColor(Color.argb(200, 255, 255, 255));
+            c.drawPath(rimPath, p);
+            c.restore();
         }
 
         void setBattery(int value, boolean isCharging) {
@@ -1012,10 +1069,15 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             p.setColor(Color.argb(85, 45, 14, 2));   // середина полупрозрачная: картинка видна сквозь стрелку
             c.drawPath(leafPath, p);
             float line = Math.max(3, getWidth() * .007f) * bold;
+            if (backShader != null) {
+                glassRim(c, mx, my, angle - 90, line);
+            } else {                              // картинки нет — преломлять нечего, тёмная окантовка
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(line + 6);
+                p.setColor(Color.argb(190, 20, 5, 0));
+                c.drawPath(leafPath, p);
+            }
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(line + 6);
-            p.setColor(Color.argb(190, 20, 5, 0));
-            c.drawPath(leafPath, p);
             p.setStrokeWidth(line);
             p.setColor(color);
             c.drawPath(leafPath, p);
