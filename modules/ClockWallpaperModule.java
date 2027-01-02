@@ -990,6 +990,8 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         // стеклянная окантовка: картинка циферблата, преломлённая в ободке каждой стрелки
         private static final float LENS_ACROSS = .55f;  // меньше 1 — ободок «затягивает» картинку снаружи стрелки
         private static final float LENS_ALONG = 1.12f;
+        private static final float LENS_INSIDE = 1.4f;  // больше 1 — внутри стрелки картинка увеличена поперёк, как под лупой
+        private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final android.graphics.Matrix lens = new android.graphics.Matrix();
         private final android.graphics.Path rimPath = new android.graphics.Path();
@@ -1019,17 +1021,22 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             invalidate();
         }
 
-        /** Окантовка-линза вдоль стрелки: (mx, my) — середина стрелки, deg — направление оси, line — толщина золотой линии. */
-        private void glassRim(Canvas c, float mx, float my, float deg, float line) {
-            // как ImageView.CENTER_CROP, затем цилиндрическая линза вдоль оси стрелки
+        /** Картинка как на экране (ImageView.CENTER_CROP), пропущенная через цилиндрическую линзу вдоль оси стрелки. */
+        private void aimLens(float mx, float my, float deg, float across) {
             float vw = getWidth(), vh = getHeight(), bw = back.getWidth(), bh = back.getHeight();
             float k = Math.max(vw / bw, vh / bh);
             lens.setScale(k, k);
             lens.postTranslate((vw - bw * k) / 2, (vh - bh * k) / 2);
             lens.postRotate(-deg, mx, my);
-            lens.postScale(LENS_ALONG, LENS_ACROSS, mx, my);
+            lens.postScale(LENS_ALONG, across, mx, my);
             lens.postRotate(deg, mx, my);
             backShader.setLocalMatrix(lens);
+        }
+
+        /** Окантовка-линза вдоль стрелки: (mx, my) — середина стрелки, deg — направление оси, line — толщина золотой линии. */
+        private void glassRim(Canvas c, float mx, float my, float deg, float line) {
+            float vw = getWidth();
+            aimLens(mx, my, deg, LENS_ACROSS);
             glass.setShader(backShader);
             glass.setStrokeWidth(line + 2 * Math.max(5, vw * .009f));
             c.drawPath(leafPath, glass);
@@ -1066,7 +1073,15 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             leafPath.quadTo(mx - nx, my - ny, cx, cy);
             leafPath.close();
             p.setStyle(Paint.Style.FILL);
-            p.setColor(Color.argb(85, 45, 14, 2));   // середина полупрозрачная: картинка видна сквозь стрелку
+            if (backShader != null) {
+                aimLens(mx, my, angle - 90, LENS_INSIDE);
+                body.setShader(backShader);
+                body.setAlpha(215);                       // стрелка под этой слегка просвечивает
+                c.drawPath(leafPath, body);
+                p.setColor(Color.argb(55, 45, 14, 2));    // лёгкая тонировка, чтобы цифры читались
+            } else {
+                p.setColor(Color.argb(85, 45, 14, 2));    // середина полупрозрачная: картинка видна сквозь стрелку
+            }
             c.drawPath(leafPath, p);
             float line = Math.max(3, getWidth() * .007f) * bold;
             if (backShader != null) {
