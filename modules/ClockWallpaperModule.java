@@ -272,7 +272,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.section("🖼 Фон"));
         l.add(SettingItem.image("wallpaper_image", "🖼 Картинка циферблата", "clock_wallpaper.png из репозитория clock; стрелки рассчитаны на неё"));
         l.add(SettingItem.toggle("wallpaperUpsideDown", "🔄 Перевёрнутая картинка", "Поворачивает картинку и стрелки на 180°", false));
-        l.add(SettingItem.toggle("normalOrientation", "📱 Всегда обычная ориентация", "Игнорирует «Перевёрнутая картинка»", false));
         l.add(SettingItem.section("⏰ Музыкальный будильник"));
         l.add(SettingItem.toggle("musicAlarm", "▶ Ежедневно нажимать Play", "Запускает активный плеер в заданное время", false));
         l.add(SettingItem.slider("alarmHour", "🕐 Час", "", 0, 23, 1, 8));
@@ -858,7 +857,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             act = a;
             screenWasOn = intent.getBooleanExtra("screenWasOn", false);
             forceLock = "flip".equals(intent.getStringExtra("reason")) || "plug".equals(intent.getStringExtra("reason"));
-            boolean upsideDown = on("wallpaperUpsideDown", false) && !on("normalOrientation", false);
+            boolean upsideDown = on("wallpaperUpsideDown", false);
 
             image = new ImageView(a);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -992,6 +991,10 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         private static final float LENS_ALONG = 1.12f;
         private static final float LENS_INSIDE = 1.4f;  // больше 1 — внутри стрелки картинка увеличена поперёк, как под лупой
         private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private static final float LENS_TEXT = .6f;     // цифры искажают картинку не так, как стрелка под ними
+        private final Paint letters = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final android.graphics.Path textPath = new android.graphics.Path();
+        private final android.graphics.Matrix place = new android.graphics.Matrix();
         private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final android.graphics.Matrix lens = new android.graphics.Matrix();
         private final android.graphics.Path rimPath = new android.graphics.Path();
@@ -1011,6 +1014,34 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
                     0, 1.25f, 0, 0, 12,
                     0, 0, 1.25f, 0, 12,
                     0, 0, 0, 1, 0}));
+            // цифры заметно светлее стрелки, иначе без тонировки они сливаются с ней
+            letters.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[]{
+                    1.3f, 0, 0, 0, 70,
+                    0, 1.3f, 0, 0, 70,
+                    0, 0, 1.3f, 0, 70,
+                    0, 0, 0, 1, 0}));
+        }
+
+        /** Стеклянные буквы: преломлённая картинка, тёмный контур и светлый блик. (x, y) — центр, turn — поворот текста. */
+        private void glassText(Canvas c, String text, float x, float y, float turn, float baseline, float axis) {
+            p.getTextPath(text, 0, text.length(), 0, baseline, textPath);   // Align.CENTER уже учтён
+            place.setRotate(turn);
+            place.postTranslate(x, y);
+            textPath.transform(place);          // в координатах экрана, чтобы преломление совпадало с картинкой
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStrokeWidth(Math.max(3, getWidth() * .006f));
+            p.setColor(Color.argb(210, 0, 0, 0));
+            c.drawPath(textPath, p);
+            aimLens(x, y, axis, LENS_TEXT);
+            letters.setShader(backShader);
+            c.drawPath(textPath, letters);
+            c.save();
+            c.translate(-1, -1);
+            p.setStrokeWidth(1.5f);
+            p.setColor(Color.argb(220, 255, 255, 255));
+            c.drawPath(textPath, p);
+            c.restore();
         }
 
         /** Та же картинка, что под стрелками: из неё рисуется преломление. */
@@ -1076,13 +1107,11 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             if (backShader != null) {
                 aimLens(mx, my, angle - 90, LENS_INSIDE);
                 body.setShader(backShader);
-                body.setAlpha(215);                       // стрелка под этой слегка просвечивает
                 c.drawPath(leafPath, body);
-                p.setColor(Color.argb(55, 45, 14, 2));    // лёгкая тонировка, чтобы цифры читались
             } else {
                 p.setColor(Color.argb(85, 45, 14, 2));    // середина полупрозрачная: картинка видна сквозь стрелку
+                c.drawPath(leafPath, p);
             }
-            c.drawPath(leafPath, p);
             float line = Math.max(3, getWidth() * .007f) * bold;
             if (backShader != null) {
                 glassRim(c, mx, my, angle - 90, line);
@@ -1120,13 +1149,19 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             }
             double a = Math.toRadians(angle - 90);
             p.setTextSize(lo);
+            float x = cx + (float) Math.cos(a) * len * at, y = cy + (float) Math.sin(a) * len * at;
+            // в левой половине циферблата разворачиваем, чтобы цифры не были вверх ногами
+            float turn = Math.sin(Math.toRadians(angle)) < 0 ? angle + 90 : angle - 90;
+            if (backShader != null) {
+                glassText(c, text, x, y, turn, th * lo / 2, angle - 90);
+                return;
+            }
             p.setStyle(Paint.Style.FILL);
             p.setColor(color);
             p.setShadowLayer(4, 1, 1, Color.BLACK);
             c.save();
-            c.translate(cx + (float) Math.cos(a) * len * at, cy + (float) Math.sin(a) * len * at);
-            // в левой половине циферблата разворачиваем, чтобы цифры не были вверх ногами
-            c.rotate(Math.sin(Math.toRadians(angle)) < 0 ? angle + 90 : angle - 90);
+            c.translate(x, y);
+            c.rotate(turn);
             c.drawText(text, 0, th * lo / 2, p);
             c.restore();
             p.clearShadowLayer();
