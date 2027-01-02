@@ -54,10 +54,10 @@ import java.util.Map;
  * Заставка ClockWallpaper как DEX-модуль (порт приложения github.com/vladyslavbokovnia/clock для электронной бумаги).
  *
  * Те же возможности, что у ClockService/WakeActivity/ClockAccessibilityService/MusicAlarmReceiver:
- *  - точный будильник каждые 5 минут: экран включается, показывается заставка, через секунду экран гасится
+ *  - заставка обновляется, когда открылся датчик приближения: экран включается, через секунду гасится
  *    (DevicePolicyManager.lockNow — нужен администратор устройства хоста), картинка остаётся на e-ink;
  *  - переворот экраном вниз (пороги -8.6 / -7.0 м/с², удержание 500 мс, защита 8 с), виброотклик;
- *  - датчик приближения и «экран вниз» подавляют таймерные пробуждения;
+ *  - закрытый датчик приближения и «экран вниз» не дают будить экран;
  *  - экран, включившийся от подключения/отключения зарядки, сразу гасится; виброотклик только на включение экрана пользователем;
  *  - когда после lockNow экран включает пользователь, заставка закрывается и показывается предыдущее приложение;
  *  - прозрачное наложение поверх системных панелей, перехватывающее касания, пока заставка на экране;
@@ -73,7 +73,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
 
     private static final String PREFS = "module_ClockWallpaper";          // настройки, которые пишет хост
     private static final String STATE = "clock_wallpaper_state";          // служебное состояние и диагностика
-    private static final String ACTION_TIMER = "im.manus.clockwallpaper.TIMER";
     private static final String ACTION_MUSIC = "im.manus.clockwallpaper.MUSIC";
     private static final String ADMIN_CLASS = "im.manus.universalhost.ModuleAdminReceiver";
     private static final String WAKE_ACTIVITY = "im.manus.universalhost.ModuleWakeActivity";
@@ -154,7 +153,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
     @Override public String getName() { return "ClockWallpaper"; }
     @Override public int getVersion() { return 1; }
     @Override public String getDescription() {
-        return "Заставка-часы для e-ink: пробуждение каждые 5 минут, переворот, будильник с музыкой";
+        return "Заставка-часы для e-ink: датчик приближения, переворот, будильник с музыкой";
     }
     @Override public String getIconName() { return "ic_launcher"; }
 
@@ -182,7 +181,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         try {
             registerReceivers();
             registerSensors();
-            scheduleExact();
             scheduleMusic();
         } catch (Throwable t) {
             note("Ошибка запуска: " + t);
@@ -199,7 +197,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         if (svc != null) {
             if (receiversRegistered) {
                 try { svc.unregisterReceiver(plugReceiver); } catch (Throwable ignored) { }
-                try { svc.unregisterReceiver(timerReceiver); } catch (Throwable ignored) { }
                 try { svc.unregisterReceiver(musicReceiver); } catch (Throwable ignored) { }
                 receiversRegistered = false;
             }
@@ -207,10 +204,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
                 sm.unregisterListener(sensorListener);
                 sensorsRegistered = false;
             }
-            try {
-                AlarmManager am = (AlarmManager) svc.getSystemService(Context.ALARM_SERVICE);
-                am.cancel(timerIntent());
-            } catch (Throwable ignored) { }
         }
         hideBlocker();
         done();
@@ -259,13 +252,12 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         List<SettingItem> l = new ArrayList<SettingItem>();
         l.add(SettingItem.section("🕰 Заставка"));
         l.add(SettingItem.toggle("clockEnabled", "⏻ Работать", "Датчики, таймер и будильник", true));
-        l.add(SettingItem.toggle("enabled", "⏰ Пробуждение каждые 5 минут", "Включает экран и показывает заставку", true));
         l.add(SettingItem.toggle("flip", "🙃 Выключение наклоном", "Посередине между «экраном вниз» и «вверх ногами»: заставка и погасание экрана", true));
         l.add(SettingItem.toggle("vibrateOnWake", "📳 Виброотклик при включении экрана", "Только когда экран включил пользователь", true));
         l.add(SettingItem.toggle("bootHome", "🏠 На рабочий стол после загрузки", "Работает, когда модуль запустился в первые минуты после загрузки", true));
         l.add(SettingItem.section("📡 Датчики"));
         l.add(SettingItem.toggle("proximity", "🤚 Не будить при закрытом датчике приближения", "В кармане или под чехлом", true));
-        l.add(SettingItem.toggle("faceDown", "⬇ Не будить, когда экран смотрит вниз", "Таймерные пробуждения пропускаются", true));
+        l.add(SettingItem.toggle("faceDown", "⬇ Не будить, когда экран смотрит вниз", "Заставка сама не включает экран", true));
         l.add(SettingItem.toggle("plugProximity", "🔌 Обновлять и гасить экран при зарядке", "Подключение и отключение питания", true));
         l.add(SettingItem.toggle("chargeIcon", "⚡ Значок молнии при зарядке", "Жирная стрелка заряда остаётся и без значка", true));
         l.add(SettingItem.toggle("weekEnglish", "🔤 Дни недели по-английски", "Выключено: по-русски", true));
@@ -280,7 +272,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         l.add(SettingItem.action("admin", "👮 Администратор устройства", "Нужен только для выключения экрана после заставки"));
         l.add(SettingItem.action("overlay_permission", "🪟 Показ поверх других приложений", "Нужно, чтобы заставка открывалась из фона"));
         l.add(SettingItem.action("test", "🧪 Показать заставку сейчас", "Без погасания экрана"));
-        l.add(SettingItem.action("diag", "🩺 Состояние", "Следующее пробуждение, последняя причина, датчики"));
+        l.add(SettingItem.action("diag", "🩺 Состояние", "Последнее пробуждение, причина, датчики"));
         return l;
     }
 
@@ -323,13 +315,11 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
     }
 
     private String diagText() {
-        long next = st.getLong("nextWake", 0);
         long last = st.getLong("lastWake", 0);
         StringBuilder sb = new StringBuilder("ClockWallpaper: ");
         sb.append("администратор ").append(dpm.isAdminActive(admin) ? "включён" : "не включён");
         sb.append(", поверх приложений ").append(Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(svc) ? "разрешено" : "не разрешено");
-        sb.append("\nСледующее пробуждение: ").append(next == 0 ? "—" : new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(next)));
-        sb.append("\nПоследнее: ").append(last == 0 ? "—" : new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(new java.util.Date(last)));
+        sb.append("\nПоследнее пробуждение: ").append(last == 0 ? "—" : new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(new java.util.Date(last)));
         sb.append(" (").append(st.getString("lastReason", "—")).append(")");
         sb.append("\nДатчики: приближение ").append(near ? "закрыт" : "свободен").append(", экран ").append(faceDown ? "вниз" : "вверх");
         sb.append("\nКартинка циферблата: ").append(sp.getString("wallpaper_image", null) == null ? "не выбрана" : "выбрана");
@@ -371,7 +361,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         pf.addAction(Intent.ACTION_POWER_CONNECTED);
         pf.addAction(Intent.ACTION_POWER_DISCONNECTED);
         register(svc, plugReceiver, pf);
-        register(svc, timerReceiver, new IntentFilter(ACTION_TIMER));
         register(svc, musicReceiver, new IntentFilter(ACTION_MUSIC));
         receiversRegistered = true;
     }
@@ -425,11 +414,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
 
     // ---------------------------------------------------------------- таймер и будильник
 
-    private PendingIntent timerIntent() {
-        return PendingIntent.getBroadcast(svc, 77, new Intent(ACTION_TIMER).setPackage(svc.getPackageName()),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    }
-
     private PendingIntent musicIntent() {
         return PendingIntent.getBroadcast(svc, 88, new Intent(ACTION_MUSIC).setPackage(svc.getPackageName()),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -443,22 +427,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             note("Нет права на точные будильники, время приблизительное");
         }
-    }
-
-    /** Следующая граница кратная 5 минутам: :00, :05, :10 ... */
-    private void scheduleExact() {
-        Calendar n = Calendar.getInstance();
-        n.set(Calendar.SECOND, 0);
-        n.set(Calendar.MILLISECOND, 0);
-        int next = ((n.get(Calendar.MINUTE) / 5) + 1) * 5;
-        if (next >= 60) {
-            n.add(Calendar.HOUR_OF_DAY, 1);
-            next = 0;
-        }
-        n.set(Calendar.MINUTE, next);
-        long at = n.getTimeInMillis();
-        st.edit().putLong("nextWake", at).apply();
-        setAlarm(at, timerIntent());
     }
 
     private void scheduleMusic() {
@@ -476,14 +444,6 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         if (at.getTimeInMillis() <= System.currentTimeMillis()) at.add(Calendar.DAY_OF_YEAR, 1);
         setAlarm(at.getTimeInMillis(), musicIntent());
     }
-
-    private final BroadcastReceiver timerReceiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) {
-            if (!active) return;
-            wake("timer");
-            scheduleExact();
-        }
-    };
 
     private final BroadcastReceiver musicReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -543,7 +503,7 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         }
     }
 
-    /** Виброотклик только при включении экрана пользователем: не на таймерных пробуждениях и не при экране, погашенном зарядкой. */
+    /** Виброотклик только при включении экрана пользователем: не на пробуждениях самой заставки и не при экране, погашенном зарядкой. */
     private void vibrateOnUserWake(int attempt) {
         if (!active || svc == null) return;
         long now = SystemClock.elapsedRealtime();
@@ -635,12 +595,10 @@ public class ClockWallpaperModule implements IPlugin, ISettingsProvider {
         long now = SystemClock.elapsedRealtime();
         boolean flip = why.equals("flip");
         boolean test = why.equals("test");
-        if (!test && !on("enabled", true)) { note("Отключено"); return; }
         if (showing) { note("Пропуск: уже показывается"); return; }
         if (flip && now - lastWake < FLIP_COOLDOWN) { note("Пропуск: защита переворота"); return; }
         PowerManager pm = (PowerManager) svc.getSystemService(Context.POWER_SERVICE);
         boolean wasInteractive = pm.isInteractive();
-        if (why.equals("timer") && wasInteractive) { note("Пропуск: экран уже включён"); return; }
         if (!test && !flip && ((near && on("proximity", true)) || ((faceDown || tilted) && on("faceDown", true)))) {
             note(near ? "Пропуск: приближение" : "Пропуск: экран вниз или наклон");
             return;
